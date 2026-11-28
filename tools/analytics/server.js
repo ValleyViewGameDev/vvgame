@@ -47,6 +47,15 @@ function connectMongo() {
   return mongoose.connect(process.env.MONGODB_URI, { maxPoolSize: 5, serverSelectionTimeoutMS: 10000, socketTimeoutMS: 30000, autoIndex: false });
 }
 const Player = require(path.join(GAME_SERVER, 'models', 'player'));
+const AnalyticsPurgedPlayer = require(path.join(GAME_SERVER, 'models', 'analyticsPurgedPlayer'));
+// Players purged for abandoning the game early (game-server/utils/purgeAbandoned.js) keep their
+// analytics fields in analytics_purged_players under the same names: the history views read both,
+// so a purge never changes a funnel, a cohort or a source (live totals stay live-only).
+const WITH_PURGED = { $unionWith: { coll: 'analytics_purged_players' } };
+const findPlayersAndPurged = async (query, projection) => [
+  ...await Player.find(query, projection).lean(),
+  ...await AnalyticsPurgedPlayer.find(query, projection).lean(),
+];
 const Frontier = require(path.join(GAME_SERVER, 'models', 'frontier'));
 const Settlement = require(path.join(GAME_SERVER, 'models', 'settlement'));
 const Grid = require(path.join(GAME_SERVER, 'models', 'grid'));
@@ -440,10 +449,10 @@ async function siteTrafficForRange({ from, to, start, end, tz }, excludeIds = []
     { firstSeenAt: { $gte: convFrom, $lte: end }, ...exPl }, { _id: 1, firstSeenAt: 1 },
   ).lean();
   const acctDayById = new Map(apRows.map((r) => [String(r._id), localDay(r.firstSeenAt, tz)]));
-  const vidRows = await Player.find(
+  const vidRows = await findPlayersAndPurged(
     { _id: { $in: toObjectIds([...acctDayById.keys()]) }, 'client_info.visitor_id': { $ne: null } },
     { _id: 1, 'client_info.visitor_id': 1 },
-  ).lean();
+  );
   const firstDayByVisitor = new Map(newVisRows.map((r) => [String(r._id), r.day]));
   const convertedByDay = new Map();
   for (const p of vidRows) {
@@ -617,7 +626,7 @@ async function sourceForRange({ from, to, start, end, tz }, excludeIds = []) {
   const allIds = new Set();
   actPairs.forEach((r) => allIds.add(r._id.pid));
   newPairs.forEach((r) => allIds.add(r._id.pid));
-  const live = await Player.find({ _id: { $in: toObjectIds(allIds) } }, { _id: 1, client_info: 1 }).lean();
+  const live = await findPlayersAndPurged({ _id: { $in: toObjectIds(allIds) } }, { _id: 1, client_info: 1 });
   const sourceById = Object.fromEntries(live.map((p) => [String(p._id), resolveSource(p.client_info)]));
   const srcOf = (pid) => sourceById[pid] || 'Unknown';
   const totals = new Map();
@@ -667,7 +676,7 @@ async function retentionSeries({ from, to, start, end, tz }, excludeIds = [], so
     { firstSeenAt: { $gte: start, $lte: end }, ...exApQ(excludeIds) }, { _id: 1, firstSeenAt: 1 },
   ).lean();
   const infoById = Object.fromEntries(
-    (await Player.find({ _id: { $in: toObjectIds(ap.map((a) => a._id)) } }, { _id: 1, client_info: 1 }).lean())
+    (await findPlayersAndPurged({ _id: { $in: toObjectIds(ap.map((a) => a._id)) } }, { _id: 1, client_info: 1 }))
       .map((p) => [String(p._id), p.client_info || null]),
   );
   let members = ap.map((a) => ({ id: String(a._id), day: localDay(a.firstSeenAt, tz), src: resolveSource(infoById[String(a._id)]) }));
@@ -1044,11 +1053,12 @@ async function emailsSentForRange({ from, to, start, end, tz }, excludeIds = [])
 const AUDREY_LEVEL = 5;
 async function ftueFunnelForRange({ start, end }, excludeIds = []) {
   const rows = await Player.aggregate([
+    WITH_PURGED,
     { $addFields: { created_at: CREATED_EXPR } },
     { $match: { created_at: { $gte: start, $lte: end }, ...exPlQ(excludeIds) } },
     { $project: {
       username: 1, named: 1, email: 1, firsttimeuser: 1, ftuestep: 1, aspiration: 1, created_at: 1, lastActive: 1, language: 1,
-      settlementId: 1, client_info: 1, xp: 1, gridId: 1, 'moments.nameAsk': 1,
+      settlementId: 1, client_info: 1, xp: 1, gridId: 1, 'moments.nameAsk': 1, hired_audrey: 1,
       'ftueFeedback.os': 1, 'ftueFeedback.browser': 1, 'ftueFeedback.timezone': 1, 'ftueFeedback.isMobile': 1,
     } },
     { $sort: { created_at: -1 } },
@@ -1065,7 +1075,7 @@ async function ftueFunnelForRange({ start, end }, excludeIds = []) {
   // Silent accounts purged for bouncing in the cave are gone from `players`; their count comes from
   // the purge log (utils/purgeUnnamed.js), by purge day, so the funnel can say what it no longer sees.
   const purged = await AnalyticsPurge.aggregate([
-    { $match: { ts: { $gte: start, $lte: end } } },
+    { $match: { ts: { $gte: start, $lte: end }, 'criteria.kind': { $ne: 'abandoned' } } }, // abandoned players are in the rows above
     { $group: { _id: null, count: { $sum: '$count' } } },
   ]);
   return {
@@ -1086,7 +1096,7 @@ async function ftueFunnelForRange({ start, end }, excludeIds = []) {
       // past the deed (the client's funnel adds that).
       name_prompt: !!(p.moments && p.moments.nameAsk),
       level: levelOf(p.xp),
-      hired_audrey: !!p.gridId && hiredSet.has(String(p.gridId)),
+      hired_audrey: p.hired_audrey === true || (!!p.gridId && hiredSet.has(String(p.gridId))), // a purged player's was kept
       aspiration: p.aspiration ?? null,
       home_deed: !!p.settlementId,
       created_at: p.created_at,
@@ -1110,12 +1120,14 @@ async function ftueFunnelForRange({ start, end }, excludeIds = []) {
 async function homeDeedForRange({ from, to, start, end, tz }, excludeIds = []) {
   const [cohort, bought, totals] = await Promise.all([
     Player.aggregate([
+      WITH_PURGED,
       { $addFields: { created_at: CREATED_EXPR } },
       { $match: { created_at: { $gte: start, $lte: end }, ...exPlQ(excludeIds) } },
       { $group: { _id: localDayExpr('$created_at', tz), accounts: { $sum: 1 },
         deeds: { $sum: { $cond: [{ $ifNull: ['$settlementId', false] }, 1, 0] } } } },
     ]),
     Player.aggregate([
+      WITH_PURGED,
       { $match: { 'trophies.name': 'Homesteader', ...exPlQ(excludeIds) } },
       { $unwind: '$trophies' },
       { $match: { 'trophies.name': 'Homesteader', 'trophies.timestamp': { $gte: start, $lte: end } } },

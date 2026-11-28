@@ -242,6 +242,20 @@ rows when deciding which cohorts have real data.
 
 ## Purges and data cleanup
 
+Game-account purges are a different thing from analytics purges: they delete players from the
+GAME and keep their analytics. Two run daily on production (`game-server/schedulers/purgeScheduler.js`):
+
+- `utils/purgeUnnamed.js`: unnamed silent accounts (never signed the Home Deed), no email, FTUE
+  step 3 or less, inactive 7 days. Only a count is kept (`analytics_purge`, the FTUE tab's
+  "bounced before naming").
+- `utils/purgeAbandoned.js` (2026-11-28): named accounts below level 5, no email, never paid,
+  inactive 7 days, not developers or test accounts. Each one's analytics fields are kept in
+  `analytics_purged_players` (same field names as `players`); the FTUE funnel, the Home Deed
+  cohorts and source attribution read it beside `players` (`WITH_PURGED` /
+  `findPlayersAndPurged` in `tools/analytics/server.js`), so the purge changes none of them. Its
+  `analytics_purge` rows carry `criteria.kind: 'abandoned'` and are left out of the bounced count.
+  Live totals (total accounts) are live-only by design.
+
 Analytics purges are irreversible. Follow House's rules exactly:
 
 - Only purge for usernames the user explicitly names. Never speculatively.
