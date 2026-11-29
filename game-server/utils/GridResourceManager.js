@@ -120,11 +120,28 @@ class GridResourceManager {
 
     // All grids now use compressed resources
     if (!grid.resources) grid.resources = [];
-    
+
     try {
       const decodedResources = grid.resources.length > 0 ? this.decodeResourcesV2(grid.resources) : [];
       const resourceIndex = decodedResources.findIndex(r => r.x === resourceUpdate.x && r.y === resourceUpdate.y);
-      
+
+      // On a Mongoose document, change the one entry in place so save() writes only it
+      // ($set resources.<i> / $push / $pullAll) instead of the whole array (BL-32: the
+      // whole-array rewrites were ~80% of the cluster's change volume and the backup bill).
+      // decodeResources maps 1:1, so the decoded index is the stored index. Lean objects and
+      // plain arrays keep the old re-encode-everything path.
+      const stored = grid.resources;
+      if (stored.isMongooseArray) {
+        if (resourceIndex >= 0 && resourceUpdate.type === null) {
+          stored.pull(stored[resourceIndex]);
+        } else if (resourceIndex >= 0) {
+          stored.set(resourceIndex, this.encoder.encode(resourceUpdate));
+        } else if (resourceUpdate.type !== null) {
+          stored.push(this.encoder.encode(resourceUpdate));
+        }
+        return grid;
+      }
+
       if (resourceIndex >= 0) {
         if (resourceUpdate.type === null) {
           // Remove resource

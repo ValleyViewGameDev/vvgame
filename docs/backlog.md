@@ -169,6 +169,34 @@ resource `/action/place` writes (`routes/actionRoutes.js`); then give Reset grid
 builds" mode that re-applies the template and puts the stamped resources back (skipping any that
 now collide), and have the editor show how many copies hold player builds before it runs.
 
+### BL-32: Grid saves rewrite too much, and drive the Atlas backup bill
+
+Added 2026-11-29. Not a launch blocker.
+
+**What.** The Atlas bill has crept up over twelve months, and the growth is all in Backup (about
+$20 to about $30 a month; the cluster itself is flat). Backup cost follows how much data changes,
+and vvgame's `grids` collection is most of it: measured over 24 hours on 2026-11-29, `test.grids`
+updates were 314 MB of the cluster's ~390 MB of changes (about 81%), from about 24,500 updates
+averaging 13 KB each, on a collection that only stores 59 MB. **Idea.** Save only what changed
+(the tiles or resources touched) rather than large parts of the grid document, or save less
+often. **Where to start.** Find what writes `grids` and how often, and which of those updates
+carry whole arrays. Check the invoice's Backup lines and the cluster's Backup Policy first:
+shortening snapshot retention may cut the charge without touching the game.
+
+**Plan (2026-11-29).** The data is tiny (~150 MB on disk across `test` and `house`), so the bill
+is churn and retention, not size. *Step 1, Atlas (owner, done 2026-11-29):* the policy was every
+6 h kept 7 days, daily 7 days, weekly 4 weeks, monthly 12 months, yearly 1 year, plus Continuous
+Cloud Backup (7-day point-in-time window). Changed to: Continuous Cloud Backup off, 6-hourly kept
+2 days, daily 7 days, weekly 2 weeks, monthly 3 months, yearly row deleted. The twelve-month creep
+was the monthly row filling up. *Step 2, game (done 2026-11-29):* `GridResourceManager.updateResource`
+re-encoded the whole `resources` array on every change (a homestead's is ~22 KB for ~1,300
+entries); it now changes the one entry in place on a Mongoose doc, so `save()` sends
+`$set resources.<i>` / `$push` / `$pullAll` (~65 bytes). Still whole-array, and fine to leave:
+resets and new grids, `move-resource` (pull + push in one save), the corrupt-crop cleanup on load,
+and `tiles` (one base64 string). *Step 3, check:* re-run the 24-hour `test.grids` update
+measurement after the deploy (expect a large drop from 314 MB), and compare the Backup lines on
+the December invoice with November's. Close BL-32 when both are down.
+
 ### BL-26: Three gameplay videos for social media
 
 Added 2026-11-10. Not a launch blocker.
