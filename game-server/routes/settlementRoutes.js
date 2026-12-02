@@ -126,23 +126,6 @@ router.get('/get-settlement-by-coords/:row/:col', async (req, res) => {
     }
 });
 
-router.get('/players-in-settlement', async (req, res) => {
-  // Route to fetch players in a specific settlement
-  const { settlementId } = req.query;
-
-  if (!settlementId) {
-    return res.status(400).send('Missing settlementId');
-  }
-
-  try {
-    const players = await Player.find({ 'location.s': settlementId }, 'username playerId avatar'); // avatar: the Global Market shows a saved look's head
-    res.status(200).json({ players });
-  } catch (error) {
-    console.error('Error fetching players in settlement:', error);
-    res.status(500).send('Server error fetching players in settlement');
-  }
-});
-
 router.post('/update-settlement', async (req, res) => {
     try {
         const { settlementId, updates } = req.body;

@@ -33,66 +33,29 @@ function GlobalMarketModal({
   const [isLoading, setIsLoading] = useState(false);
   const [activeTab, setActiveTab] = useState('buy'); // 'buy' or 'sell'
 
-  // Fetch all players and their trade stalls when modal opens
+  // Fetch every seller and requester in the game when the modal opens: one call that carries the
+  // stalls and requests (/api/global-market, every settlement since 2026-12-02).
   useEffect(() => {
-    if (!isOpen || !currentPlayer?.location?.s) return;
+    if (!isOpen) return;
 
     const fetchGlobalMarketData = async () => {
       setIsLoading(true);
       try {
-        // Fetch players in settlement
-        const settlementResponse = await axios.get(`${API_BASE}/api/players-in-settlement`, {
-          params: { settlementId: currentPlayer.location.s },
-        });
-        const players = settlementResponse.data.players || [];
+        const [marketResponse, resourcesData] = await Promise.all([
+          axios.get(`${API_BASE}/api/global-market`),
+          loadMasterResources(), // cached at boot: no round trip
+        ]);
+        const players = marketResponse.data.players || [];
+        setResourceData(resourcesData);
         setSettlementPlayers(players);
 
-        // Fetch resource data for symbols
-        const resourcesData = await loadMasterResources(); // cached at boot: no round trip
-        setResourceData(resourcesData);
-
-        // Fetch trade stalls for all players in parallel
-        const tradeStallPromises = players.map(player => 
-          axios.get(`${API_BASE}/api/player-trade-stall`, {
-            params: { playerId: player.playerId },
-          }).then(response => ({
-            playerId: player.playerId,
-            tradeStall: response.data.tradeStall || []
-          })).catch(error => ({
-            playerId: player.playerId,
-            tradeStall: []
-          }))
-        );
-
-        const tradeStallResults = await Promise.all(tradeStallPromises);
         const tradeStallsData = {};
-        tradeStallResults.forEach(result => {
-          tradeStallsData[result.playerId] = result.tradeStall;
-        });
-
-        setPlayerTradeStalls(tradeStallsData);
-
-        // Fetch trade requests for all players in parallel
-        const tradeRequestPromises = players.map(player =>
-          axios.get(`${API_BASE}/api/player-trade-stall-requests`, {
-            params: { playerId: player.playerId },
-          }).then(response => ({
-            playerId: player.playerId,
-            tradeStallRequests: response.data.tradeStallRequests || []
-          })).catch(() => ({
-            playerId: player.playerId,
-            tradeStallRequests: []
-          }))
-        );
-
-        const tradeRequestResults = await Promise.all(tradeRequestPromises);
         const tradeRequestsData = {};
-        tradeRequestResults.forEach(result => {
-          tradeRequestsData[result.playerId] = result.tradeStallRequests;
+        players.forEach((player) => {
+          tradeStallsData[player.playerId] = player.tradeStall || [];
+          tradeRequestsData[player.playerId] = player.tradeStallRequests || [];
         });
-
-        console.log('[Global Market] Trade request results:', tradeRequestResults);
-        console.log('[Global Market] Trade requests data object:', tradeRequestsData);
+        setPlayerTradeStalls(tradeStallsData);
         setPlayerTradeRequests(tradeRequestsData);
       } catch (error) {
         console.error('Error fetching global market data:', error);
@@ -102,7 +65,7 @@ function GlobalMarketModal({
     };
 
     fetchGlobalMarketData();
-  }, [isOpen, currentPlayer?.location?.s]);
+  }, [isOpen]);
 
   // Filter players who have items for sale (excluding current player)
   const getPlayersWithItems = () => {

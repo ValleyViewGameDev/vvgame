@@ -363,6 +363,27 @@ router.post('/update-player-trade-stall', requireDeveloper, async (req, res) => 
   }
 });
 
+// The Global Market (owner 2026-12-02): every player in every settlement with something on sale or
+// an open request, stalls and requests included, in ONE call (it was a settlement's players plus
+// two calls per player). Slot arrays are returned as stored: the market buys and fulfils by index.
+router.get('/global-market', async (req, res) => {
+  try {
+    const players = await Player.find(
+      {
+        $or: [
+          { tradeStall: { $elemMatch: { resource: { $ne: null }, amount: { $gt: 0 }, boughtBy: null } } },
+          { tradeStallRequests: { $elemMatch: { resource: { $ne: null }, amount: { $gt: 0 }, moneyCommitted: { $gt: 0 } } } },
+        ],
+      },
+      'username playerId avatar tradeStall tradeStallRequests', // avatar: the market shows a saved look's head
+    ).lean();
+    res.status(200).json({ players });
+  } catch (error) {
+    console.error('Error fetching the global market:', error);
+    res.status(500).send('Server error fetching the global market');
+  }
+});
+
 router.get('/player-trade-stall', async (req, res) => {
   const { playerId } = req.query;
 
