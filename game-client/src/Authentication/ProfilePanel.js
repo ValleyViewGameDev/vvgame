@@ -22,6 +22,7 @@ import { gameConfirm, gameAlert } from '../UI/Modals/GameDialog';
 import { isPhone } from '../UI/Modals/InstallPromptModal';
 import { clearSession } from './session';
 import { savePassword, MIN_PASSWORD_LENGTH } from './savePassword';
+import { isSeamlessWorldOn, setSeamlessWorldOn } from '../World/seamlessWorld';
 
 const ProfilePanel = ({ onClose, currentPlayer, setCurrentPlayer, handleLogout, isRelocating, setIsRelocating, zoomLevel, setZoomLevel, handlePCClick, isDeveloper }) => {
   const strings = useStrings();
@@ -69,6 +70,7 @@ const ProfilePanel = ({ onClose, currentPlayer, setCurrentPlayer, handleLogout, 
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
+  const [seamlessWorld, setSeamlessWorld] = useState(isSeamlessWorldOn()); // developer prototype switch (World/seamlessWorld.js)
   // Local settings to track changes independently
   const [localSettings, setLocalSettings] = useState({
     isStateMachineEnabled: false,
@@ -449,6 +451,19 @@ const ProfilePanel = ({ onClose, currentPlayer, setCurrentPlayer, handleLogout, 
               onClick={() => handleToggleChange('isTeleportEnabled')}
             >
               Teleport: {localSettings.isTeleportEnabled ? 'is ON' : 'is OFF'}
+            </button>
+          </div>
+        )}
+
+        {/* Developer prototype: the grids around the current one are drawn and walked into without a fade
+            (World/WorldRing, docs/seamless-world.md). Kept on this device only, never on the player. */}
+        {isDeveloper && (
+          <div className="shared-buttons">
+            <button
+              className={`btn-basic ${seamlessWorld ? 'btn-success' : 'btn-neutral'}`}
+              onClick={() => { setSeamlessWorldOn(!seamlessWorld); setSeamlessWorld(!seamlessWorld); }}
+            >
+              Seamless world: {seamlessWorld ? 'is ON' : 'is OFF'}
             </button>
           </div>
         )}

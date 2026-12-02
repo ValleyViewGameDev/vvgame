@@ -18,6 +18,10 @@ import soundManager from '../Sound/SoundManager';
 import { loadMasterResources, loadMasterTrophies, loadGlobalTuning } from './TuningManager';
 import { isViewOnly, enterViewOnly, leaveViewOnly, isOthersHomestead } from './viewOnly';
 import { prepareAtlasForGrid, gridTypes } from '../Render/PixiRenderer/AtlasTextures';
+import WorldRing from '../World/WorldRing';
+import { isSeamlessWorldOn } from '../World/seamlessWorld';
+import { hold as holdRender, release as releaseRender } from '../Render/PixiRenderer/renderHold';
+import { animateRemotePC } from '../Render/RenderAnimatePosition';
 
 export const updateGridResource = async (
   gridId,
@@ -360,14 +364,19 @@ export const changePlayerLocation = async (
 
   // §4.3: a cached neighbour bundle makes this a no-fade crossing. Any grid
   // change drops the cache (it is keyed to the grid we are leaving).
-  const prefetched = (target.type === 'coord' && !arrival.noPrefetch) ? takePrefetched(target.gridCoord) : null;
+  // Continuous world (developer prototype, World/WorldRing): the grid walked into is already loaded and
+  // drawn beside this one. Its bundle is used like a prefetched one, and NOTHING fades: the board holds
+  // its last frame while the grids swap (renderHold.js) and the player's step carries on.
+  const ringBundle = (target.type === 'coord' && arrival.seamless && isSeamlessWorldOn()) ? WorldRing.bundleFor(target.gridCoord) : null;
+  const seamless = !!ringBundle;
+  const prefetched = ringBundle || ((target.type === 'coord' && !arrival.noPrefetch) ? takePrefetched(target.gridCoord) : null);
   clearPrefetch();
 
   // Fade to black immediately so the UI reacts on the tap.
   // TEMPORARY: the prefetched (no-network) crossing also fades, because an instant cut between
   // grids reads as jarring. Remove this fade once grid-to-grid travel is seamless (continuous
   // world, docs/phase-3-contract.md §3); then only the network path should fade.
-  const fadeToBlackDone = startFade();
+  const fadeToBlackDone = seamless ? Promise.resolve() : startFade();
 
   if (closeAllPanels) closeAllPanels();
 
@@ -597,16 +606,45 @@ export const changePlayerLocation = async (
       // TEMPORARY (see startFade above): the cached crossing is faster than the fade-to-black
       // (TransitionContext), so wait for black before swapping grids or the overlay never becomes visible.
       await fadeToBlackDone;
-      const arrived = await arrive({ grid, location, spawn: null, ownerUsername: ownerUsername ?? null });
+      let arrived;
+      if (seamless) {
+        holdRender();
+        try {
+          // the grid being left stays on screen as part of the ring: keep its live picture before the stores are re-seeded
+          if (fromGridCoord != null && fromGridId) {
+            WorldRing.adoptLive(fromGridCoord, {
+              tiles: GlobalGridStateTilesAndResources.getTiles(),
+              resources: GlobalGridStateTilesAndResources.getResources(),
+              npcs: NPCsInGridManager.getNPCsInGrid(fromGridId),
+            });
+          }
+          arrived = await arrive({ grid, location, spawn: null, ownerUsername: ownerUsername ?? null });
+          WorldRing.setCentre(location.gridCoord, grid.gridType, { playerId, frontierId: currentPlayer.frontierId || fromLocation.f });
+          await waitForFrames(2);          // React draws the new grid's ground, resources and NPCs
+          await WorldRing.prepareDisplay(); // and the ring is complete around it
+          // the step itself: from the tile left behind (now just outside this grid) onto the arrival tile
+          const a = parseGridCoord(fromGridCoord), b = parseGridCoord(location.gridCoord);
+          if (fromPosition && a && b) {
+            const dc = (b.settlementCol * 8 + b.gridCol) - (a.settlementCol * 8 + a.gridCol);
+            const dr = (b.settlementRow * 8 + b.gridRow) - (a.settlementRow * 8 + a.gridRow);
+            animateRemotePC(playerId, { x: fromPosition.x - dc * 64, y: fromPosition.y - dr * 64 }, { x: arrived.x, y: arrived.y }, playersInGridManager.tileSize);
+          }
+        } finally {
+          releaseRender();
+        }
+      } else {
+        arrived = await arrive({ grid, location, spawn: null, ownerUsername: ownerUsername ?? null });
 
-      // TEMPORARY (see startFade above): let the new grid settle for a few frames, then lift the fade.
-      await waitForFrames(3);
-      endFade();
+        // TEMPORARY (see startFade above): let the new grid settle for a few frames, then lift the fade.
+        await waitForFrames(3);
+        endFade();
+      }
 
       // Commit without awaiting: target carries the arrival tile, leave the from-grid state.
       enterGrid(playerId, { ...target, x: arrived.x, y: arrived.y }, leave, currentPlayer.frontierId || fromLocation.f).then(
         () => {
           locationChangeManager.release();
+          if (seamless && fromGridCoord != null) WorldRing.refresh(fromGridCoord); // its bundle again, now the server has how it was left
           console.log(`🎉 [GRID TRANSITION] Entered grid ${arrived.toGridId} (${arrived.gtype}) at (${arrived.x}, ${arrived.y}) [prefetched, committed]`);
         },
         (error) => revert(error, arrived.updatedPlayer)

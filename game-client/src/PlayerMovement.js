@@ -6,6 +6,9 @@ import GlobalGridStateTilesAndResources from './GridState/GlobalGridStateTilesAn
 import FloatingTextManager from "./UI/FloatingText";
 import { handleTransitSignpost, canTravel } from './GameFeatures/Transit/Transit';
 import { prefetchNeighbour } from './Utils/GridPrefetch';
+import WorldRing from './World/WorldRing';
+import { isSeamlessWorldOn } from './World/seamlessWorld';
+import locationChangeManager from './Utils/LocationChangeManager';
 import PixiCamera from './Render/PixiRenderer/PixiCamera';
 import { buildPassability, findPath, findPathToAny } from './Utils/Pathfinding';
 
@@ -608,6 +611,22 @@ async function isValidMove(targetX, targetY, masterResources,
       return false;
     }
 
+    // Continuous world (developer prototype, World/WorldRing): the next grid is drawn beside this one,
+    // so the step lands on the tile it points at there, if that tile can be walked on, and nothing fades
+    let seamlessArrival = null;
+    if (isSeamlessWorldOn() && !travel.snapshot) {
+      const next = WorldRing.entryFor(travel.gridCoord);
+      if (next?.ready && next.bundle) {
+        if (locationChangeManager.isInProgress()) return false; // the last crossing is still being confirmed: the step waits, silently
+        const clamp = (v) => Math.max(0, Math.min(63, v));
+        const ax = targetX < 0 ? 63 : targetX > 63 ? 0 : clamp(targetX);
+        const ay = targetX < 0 || targetX > 63 ? clamp(targetY) : (targetY < 0 ? 63 : 0);
+        const open = await isTileValidForPlayer(ax, ay, next.tiles, next.resources, masterResources, currentPlayer, updateStatus, strings, TILE_SIZE);
+        if (!open) return false;
+        seamlessArrival = { x: ax, y: ay };
+      }
+    }
+
     // No fade here: changePlayerLocation starts it (or skips it when the
     // neighbour's bundle is prefetched).
     const skills = currentPlayer.skills;
@@ -629,7 +648,7 @@ async function isValidMove(targetX, targetY, masterResources,
       strings,
       null,  // masterTrophies not available in PlayerMovement
       transitionFadeControl,
-      { edgeWalk: true }
+      { edgeWalk: true, seamlessArrival }
     );
     return false; // Prevent normal movement handling
   };

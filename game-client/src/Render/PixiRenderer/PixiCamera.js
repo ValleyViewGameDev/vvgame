@@ -50,8 +50,16 @@ let pinnedTopLeft = false;
 const ZOOM_DURATION_MS = 220; // ease-out over real time, so a slow frame rate still lands on time
 const ZOOM_EPSILON = 0.001;
 
+let boundsPad = 0; // tiles of world around the current grid the view may also be panned over (the world ring)
 function defaultBounds() {
-  return { minX: 0, minY: 0, maxX: 64 * tileSize, maxY: 64 * tileSize };
+  return { minX: -boundsPad * tileSize, minY: -boundsPad * tileSize, maxX: (64 + boundsPad) * tileSize, maxY: (64 + boundsPad) * tileSize };
+}
+/** Let looking around leave the current grid by `tiles` on every side (World/WorldRing: the grids drawn around it). */
+export function setBoundsPad(tiles) {
+  boundsPad = Math.max(0, Number(tiles) || 0);
+  if (!worldContainer) return;
+  clampPan();
+  apply();
 }
 
 /** Keep the world point under the viewport centre inside panBounds. */
@@ -369,7 +377,7 @@ export function screenToTile(screenX, screenY) {
 }
 
 const PixiCamera = {
-  attach, detach, whenReady, setOverlayElement, pinTopLeft, follow, panBy, resetPan, animatePanTo, panToTile, revealPlayerIn, revealPointIn, setPanBounds, setZoom, animateZoom,
+  attach, detach, whenReady, setOverlayElement, pinTopLeft, follow, panBy, resetPan, animatePanTo, panToTile, revealPlayerIn, revealPointIn, setPanBounds, setBoundsPad, setZoom, animateZoom,
   getZoom, getPan, getTileSize, getViewport, isAttached, screenToWorld, worldToScreen, screenToTile,
   // read-only debug view of the internals (dev console: __pixiCamera.debug())
   debug: () => ({ zoom, targetZoom, playerTile: { ...playerTile }, pan: { ...pan }, viewport: { ...viewport }, attached: !!worldContainer, animating: !!zoomFrame, panReturning: !!panReturnFrame }),

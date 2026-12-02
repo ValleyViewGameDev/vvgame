@@ -140,7 +140,10 @@ export async function handleTransitSignpost(
   strings = null,
   masterTrophies = null,
   transitionFadeControl = null,
-  { edgeWalk = false } = {}   // a walk off the grid's edge, not a signpost: no hop off a signpost on arrival
+  // edgeWalk: a walk off the grid's edge, not a signpost: no hop off a signpost on arrival.
+  // seamlessArrival ({ x, y }, continuous-world prototype: World/WorldRing): the next grid is already drawn
+  // around this one, so the step lands on the very tile it points at and the crossing does not fade
+  { edgeWalk = false, seamlessArrival = null } = {}
 ) {
   const endFade = () => {
     if (transitionFadeControl?.endTransition) transitionFadeControl.endTransition();
@@ -277,7 +280,7 @@ export async function handleTransitSignpost(
     // The server keeps its own checks (403 not-your-homestead, 404);
     // changePlayerLocation shows the status for those.
 
-    updateStatus(103); // "Travelling ..."
+    if (!seamlessArrival) updateStatus(103); // "Travelling ..."
 
     const fromPosition = playersInGridManager.getPlayersInGrid(currentGridId)?.[playerId]?.position;
     const fromX = fromPosition?.x ?? 0;
@@ -288,11 +291,13 @@ export async function handleTransitSignpost(
       currentPlayer,
       { type: 'coord', gridCoord: targetGridCoord },
       ...moveArgs,
-      {
-        findSignpost: oppositeSignpost,
-        fallback: fallbackEntryPosition(direction, fromX, fromY),
-        noHop: edgeWalk,
-      }
+      seamlessArrival
+        ? { x: seamlessArrival.x, y: seamlessArrival.y, noHop: true, seamless: true }
+        : {
+            findSignpost: oppositeSignpost,
+            fallback: fallbackEntryPosition(direction, fromX, fromY),
+            noHop: edgeWalk,
+          }
     );
   } catch (error) {
     console.error("Error handling transit:", error.message || error);
