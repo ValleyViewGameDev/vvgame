@@ -114,7 +114,10 @@ export function setCentre(gridCoord, gridType, opts = {}) {
   ctx = { ...ctx, ...opts };
   const g = isSeamlessWorldOn() && isWorldType(gridType) ? globalCell(gridCoord) : null;
   if (!g) {
-    if (centre || entries.size) { centre = null; entries.clear(); generation += 1; notify(); }
+    if (centre || entries.size) {
+      if (process.env.NODE_ENV !== 'production') console.log(`🌍 [WORLD RING] dropped (${entries.size} grids): ${!isSeamlessWorldOn() ? 'switch off' : `not a world grid (${gridType ?? 'none'})`}`);
+      centre = null; entries.clear(); generation += 1; notify();
+    }
     return;
   }
   const key = Number(gridCoord);
@@ -187,6 +190,11 @@ export function prepareDisplay(timeoutMs = 400) {
     new Promise((resolve) => setTimeout(resolve, timeoutMs)),
   ]);
 }
+/** Make one ring grid's picture whole now (the player is stepping into it). Resolves true when it is. */
+export function finishDisplay(gridCoord) {
+  if (!display?.finish) return Promise.resolve(false);
+  return Promise.resolve().then(() => display.finish(gridCoord)).catch((e) => { console.warn('⚠️ [WORLD RING] finish failed:', e); return false; });
+}
 /** Place and cull the ring for the next frame, now (a hand-over: the grid given to the ring is assembled). */
 export function placeDisplay() { try { display?.place(); } catch (e) { console.warn('⚠️ [WORLD RING] place failed:', e); } }
 /**
@@ -197,6 +205,6 @@ export function takeDisplay(gridCoord) { try { return display ? display.take(gri
 export function hasRing() { return !!centre; }
 export function subscribe(cb) { listeners.add(cb); return () => listeners.delete(cb); }
 
-const WorldRing = { setCentre, adoptLive, refresh, bundleFor, entryFor, getEntries, hasRing, subscribe, shiftGridCoord, setDisplayHooks, prepareDisplay, placeDisplay, takeDisplay, GRID_TILES };
+const WorldRing = { setCentre, adoptLive, refresh, bundleFor, entryFor, getEntries, hasRing, subscribe, shiftGridCoord, setDisplayHooks, prepareDisplay, placeDisplay, takeDisplay, finishDisplay, GRID_TILES };
 if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') window.__worldRing = WorldRing;
 export default WorldRing;

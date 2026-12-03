@@ -84,6 +84,11 @@ let pathCrossDelta = null;  // set when the tap was beyond an edge: the final st
 let pathArrive = null;      // called once when the walk completes (not when it is cancelled)
 let pathGoalOpts = {};      // findPath options of the current walk, reused by a re-plan
 let pathUntil = null;       // a walk's own test, asked after each step: true ends it there, as an arrival
+// The seamless world (World/WorldRing): a tap that pointed INTO the next grid. `pathBeyond` is that tile in this
+// grid's own numbers (past 0..63) while the walk heads for the edge; `afterCross` holds it while the crossing
+// runs, and `continueAfterCrossing` walks on to it in the next grid's numbers.
+let pathBeyond = null;
+let afterCross = null;
 
 // The player's FACING (docs/avatar-plan.md D1): 1 = as drawn (turned a little to the viewer's
 // right), -1 = mirrored. Set by every horizontal step here and by an interaction (facing the NPC
@@ -146,6 +151,35 @@ function clearPath() {
   pathCrossDelta = null;
   pathArrive = null;
   pathUntil = null;
+  pathBeyond = null;
+}
+
+/**
+ * The crossing a step off the edge would be, when it can be SEAMLESS: the next grid is loaded in the
+ * ring around this one (World/WorldRing) and the player may travel there. { travel, next } or null.
+ * Null leaves the edge step to the signpost-style crossing, which stops movement first.
+ */
+function seamlessNeighbour(currentPlayer, targetX, targetY) {
+  if (!isSeamlessWorldOn()) return null;
+  const gridCoord = currentPlayer?.location?.gridCoord ?? GlobalGridStateTilesAndResources.getGridMeta()?.gridCoord;
+  if (gridCoord == null) return null;
+  if (!currentPlayer.skills?.some((item) => item.type === 'Horse' && item.quantity > 0)) return null; // edge travel needs a Horse: the transit handler says so
+  const travel = canTravel(gridCoord, targetX < 0 ? 'W' : targetX > 63 ? 'E' : targetY < 0 ? 'N' : 'S');
+  if (!travel.ok || travel.snapshot) return null;
+  const next = WorldRing.entryFor(travel.gridCoord);
+  return next?.ready && next.bundle ? { travel, next } : null;
+}
+
+/**
+ * A seamless crossing just moved the player `dc` grids east and `dr` grids south (GridManagement). A
+ * tap that pointed into the grid now entered is walked on to; a held key needs nothing, the loop
+ * never stopped.
+ */
+export function continueAfterCrossing(dc, dr) {
+  const target = afterCross;
+  afterCross = null;
+  if (!target || hasDirectionPressed()) return;
+  walkTo(target.x - dc * 64, target.y - dr * 64);
 }
 
 /** The walk reached its goal: tell whoever asked for it (after React has the final position). */
@@ -162,6 +196,7 @@ function fireArrive() {
 export function stopMovement() {
   pressedKeys.clear();
   clearPath();
+  afterCross = null;
   stopLoop();
   keyStepsThisPress = 0;
   playersInGridManager.flushReactSync();
@@ -216,10 +251,12 @@ export function walkTo(col, row, { stopShort = false, beside = false, onArrive =
   }
   pressedKeys.clear(); // a tap replaces any held key
   clearPath();
+  afterCross = null;
 
   // A tap beyond an edge: walk to the nearest edge tile, then step across in the direction
   // of the larger overshoot (the transit rules decide whether the crossing happens)
   let cross = null;
+  const beyond = (col < 0 || col > 63 || row < 0 || row > 63) ? { x: col, y: row } : null; // where the tap really pointed
   if (col < 0 || col > 63 || row < 0 || row > 63) {
     const dx = col < 0 ? col : col > 63 ? col - 63 : 0;
     const dy = row < 0 ? row : row > 63 ? row - 63 : 0;
@@ -234,6 +271,7 @@ export function walkTo(col, row, { stopShort = false, beside = false, onArrive =
   pathGoal = path.length ? goal : null;
   pathGoalOpts = { stopShort, beside, spots };
   pathCrossDelta = cross;
+  pathBeyond = cross ? beyond : null;
   pathArrive = onArrive;
   pathUntil = until;
   if (!cross && path.length === 0 && onArrive) {
@@ -251,6 +289,7 @@ export function walkTo(col, row, { stopShort = false, beside = false, onArrive =
     // Already on the edge tile: cross right away
     if (!moveInFlight) {
       moveInFlight = true;
+      afterCross = pathBeyond; pathBeyond = null;
       processMovement(movementContext, cross)
         .catch((err) => console.error('Error crossing the edge:', err))
         .finally(() => { moveInFlight = false; });
@@ -309,6 +348,7 @@ function loopTick() {
             const cross = pathCrossDelta;
             pathCrossDelta = null;
             pathQueue = [];
+            afterCross = pathBeyond; pathBeyond = null; // the walk carries on in the next grid, if the crossing is seamless
             moveInFlight = true;
             processMovement(movementContext, cross)
               .catch((err) => console.error('Error crossing the edge:', err))
@@ -388,6 +428,7 @@ export function handleKeyDown(event, currentPlayer, TILE_SIZE, masterResources,
 
   pressedKeys.add(keyToTrack);
   if (!DIRECTIONS[keyToTrack]) return;
+  afterCross = null; // keys win over a walk waiting to carry on across a border
 
   // First step right now (if the cooldown allows), then the loop takes over
   if (!loopTimer) loopTick();
@@ -472,8 +513,12 @@ async function processMovement({ currentPlayer, TILE_SIZE, masterResources,
     console.error('masterResources is not an array:', masterResources);
     return false;
   }
-  // Edge crossings (isValidMove triggers them) must not keep stepping while the grid changes
-  if (targetX < 0 || targetY < 0 || targetX > 63 || targetY > 63) stopMovement();
+  // Edge crossings (isValidMove triggers them) must not keep stepping while the grid changes. A SEAMLESS
+  // one is the exception (the next grid is drawn beside this one, World/WorldRing): the step simply lands
+  // there, so a held key keeps stepping and a tap's walk carries on (owner 2026-12-02)
+  if (targetX < 0 || targetY < 0 || targetX > 63 || targetY > 63) {
+    if (!seamlessNeighbour(currentPlayer, targetX, targetY)) stopMovement();
+  }
 
   // Walking into a signpost takes it (BL-7): the avatar steps ONTO the signpost, then the same
   // path as a tap on it runs (App's onEnterTile -> handleTileClick). Signposts stay impassable in
@@ -614,17 +659,16 @@ async function isValidMove(targetX, targetY, masterResources,
     // Continuous world (developer prototype, World/WorldRing): the next grid is drawn beside this one,
     // so the step lands on the tile it points at there, if that tile can be walked on, and nothing fades
     let seamlessArrival = null;
-    if (isSeamlessWorldOn() && !travel.snapshot) {
-      const next = WorldRing.entryFor(travel.gridCoord);
-      if (next?.ready && next.bundle) {
-        if (locationChangeManager.isInProgress()) return false; // the last crossing is still being confirmed: the step waits, silently
-        const clamp = (v) => Math.max(0, Math.min(63, v));
-        const ax = targetX < 0 ? 63 : targetX > 63 ? 0 : clamp(targetX);
-        const ay = targetX < 0 || targetX > 63 ? clamp(targetY) : (targetY < 0 ? 63 : 0);
-        const open = await isTileValidForPlayer(ax, ay, next.tiles, next.resources, masterResources, currentPlayer, updateStatus, strings, TILE_SIZE);
-        if (!open) return false;
-        seamlessArrival = { x: ax, y: ay };
-      }
+    const seamless = seamlessNeighbour(currentPlayer, targetX, targetY);
+    if (seamless) {
+      const { next } = seamless;
+      if (locationChangeManager.isInProgress()) return false; // the last crossing is still being confirmed: the step waits, silently
+      const clamp = (v) => Math.max(0, Math.min(63, v));
+      const ax = targetX < 0 ? 63 : targetX > 63 ? 0 : clamp(targetX);
+      const ay = targetX < 0 || targetX > 63 ? clamp(targetY) : (targetY < 0 ? 63 : 0);
+      const open = await isTileValidForPlayer(ax, ay, next.tiles, next.resources, masterResources, currentPlayer, updateStatus, strings, TILE_SIZE);
+      if (!open) return false;
+      seamlessArrival = { x: ax, y: ay };
     }
 
     // No fade here: changePlayerLocation starts it (or skips it when the

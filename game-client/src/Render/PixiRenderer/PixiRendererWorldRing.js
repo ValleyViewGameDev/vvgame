@@ -40,7 +40,8 @@ const BUILD_MARGIN = 20;    // tiles: start building a ring grid when the view c
 const SHOW_MARGIN = 8;      // tiles: a built grid is shown when the view is this near (tall art reaches past its tile)
 const KEEP_MARGIN = 40;     // tiles: a built grid further than this from the view may be dropped ...
 const MAX_BUILT = 4;        // ... once more than this many are held
-const BUILD_MS = 4;         // ms of building a frame
+const TRIM_AFTER_MS = 8000; // ... and it has been that far for this long (never in the moments around a crossing)
+const BUILD_MS = 6;         // ms of building a frame, all of it on ONE grid: the nearest to the middle of the view
 const TILE_MARGIN = 2;
 const RESOURCE_MARGIN = 6;
 const BEHIND = -100000;     // the zIndex of a ring grid's objects in the `objects` layer: behind the live grid ...
@@ -69,10 +70,16 @@ export default function PixiRendererWorldRing({ app, TILE_SIZE, masterResources,
   const meta = GlobalGridStateTilesAndResources.getGridMeta();
   const here = meta && String(meta.gridId) === String(gridId) ? meta : null;
   const hereCoord = here?.gridCoord ?? null, hereType = here?.gridType ?? null;
+  const metaMatches = !!here;
   useEffect(() => {
-    const on = switchOn && isDeveloper && hereCoord != null;
-    WorldRing.setCentre(on ? hereCoord : null, on ? hereType : null, { playerId, frontierId, masterResources });
-  }, [switchOn, isDeveloper, hereCoord, hereType, playerId, frontierId, masterResources]);
+    if (!switchOn || !isDeveloper) { WorldRing.setCentre(null, null, { playerId, frontierId, masterResources }); return; }
+    // Mid grid-change the stores already describe the next grid while React still holds the last one's id
+    // (or the other way round). That is not "no grid": leave the ring as it is. Dropping it here emptied
+    // the whole ring at every re-seeded crossing, and every neighbour blinked out while it was fetched
+    // and drawn again (owner 2026-12-02)
+    if (!metaMatches) return;
+    WorldRing.setCentre(hereCoord, hereType, { playerId, frontierId, masterResources });
+  }, [switchOn, isDeveloper, metaMatches, hereCoord, hereType, playerId, frontierId, masterResources]);
 
   // while the ring is up, looking around (wheel, drag) may leave the live grid for its neighbours
   useEffect(() => {
@@ -87,6 +94,7 @@ export default function PixiRendererWorldRing({ app, TILE_SIZE, masterResources,
     if (!app) return undefined;
     let lastKey = '';
     let lastTrim = 0;
+    const farSince = new Map(); // gridCoord -> when the view was first seen far from it
 
     const layers = () => {
       const world = app.stage?.children?.find((c) => c.name === 'world');
@@ -267,6 +275,19 @@ export default function PixiRendererWorldRing({ app, TILE_SIZE, masterResources,
       const moved = key !== lastKey;
       const now = performance.now(), deadline = finish ? Infinity : now + BUILD_MS;
       let building = false;
+      // one grid is built at a time, the nearest to the middle of the view first: shared out between several,
+      // each got a row a frame and none was whole for seconds (the far zoom shows all eight at once)
+      const midX = (left + right) / 2, midY = (top + bottom) / 2;
+      let turn = null, turnDist = Infinity;
+      if (!finish) {
+        for (const entry of entries) {
+          const d = displays.current.get(entry.gridCoord);
+          if (!d || !d.job) continue;
+          const cx = entry.dc * GRID_TILES + GRID_TILES / 2, cy = entry.dr * GRID_TILES + GRID_TILES / 2;
+          const dist = Math.max(Math.abs(cx - midX), Math.abs(cy - midY));
+          if (dist < turnDist) { turnDist = dist; turn = d; }
+        }
+      }
 
       for (const entry of entries) {
         if (!entry.ready) continue;
@@ -276,7 +297,7 @@ export default function PixiRendererWorldRing({ app, TILE_SIZE, masterResources,
         if (!d && entry.parts) d = assemble(entry);
         if (!d && !hidden && near(BUILD_MARGIN)) d = start(entry);
         if (!d) continue;
-        if (d.job) { if (!work(d, entry, deadline)) building = true; }
+        if (d.job) { if ((!finish && d !== turn) || !work(d, entry, deadline)) building = true; }
         if (d.gx !== gx || d.gy !== gy) {
           d.gx = gx; d.gy = gy;
           d.group.position.set(gx * T, gy * T); d.objects.position.set(gx * T, gy * T);
@@ -295,14 +316,15 @@ export default function PixiRendererWorldRing({ app, TILE_SIZE, masterResources,
       }
       if (!building) lastKey = key;
 
-      // more built than wanted: drop the ones the view is far from (they are rebuilt if it comes back)
-      if (displays.current.size > MAX_BUILT && now - lastTrim > 1000) {
+      // more built than wanted: drop the ones the view has been far from for a while (they are rebuilt if it comes back)
+      if (now - lastTrim > 1000) {
         lastTrim = now;
         for (const entry of entries) {
-          if (displays.current.size <= MAX_BUILT) break;
           const gx = entry.dc * GRID_TILES, gy = entry.dr * GRID_TILES;
           const far = !(gx <= right + KEEP_MARGIN && gx + GRID_TILES - 1 >= left - KEEP_MARGIN && gy <= bottom + KEEP_MARGIN && gy + GRID_TILES - 1 >= top - KEEP_MARGIN);
-          if (far && displays.current.has(entry.gridCoord)) destroy(entry.gridCoord);
+          if (!far || !displays.current.has(entry.gridCoord)) { farSince.delete(entry.gridCoord); continue; }
+          if (!farSince.has(entry.gridCoord)) farSince.set(entry.gridCoord, now);
+          if (displays.current.size > MAX_BUILT && now - farSince.get(entry.gridCoord) > TRIM_AFTER_MS) { destroy(entry.gridCoord); farSince.delete(entry.gridCoord); }
         }
       }
     };
@@ -319,7 +341,23 @@ export default function PixiRendererWorldRing({ app, TILE_SIZE, masterResources,
         tick(true);
       },
       // Place and cull the ring for the next frame (after a hand-over: the grid given to it is assembled here)
-      place: () => { lastKey = ''; tick(false); },
+      place: () => { lastKey = ''; farSince.clear(); tick(false); },
+      // Make ONE ring grid whole now (the player is stepping into it): true when it is. Its art is waited
+      // for (a moment at most: its pages are loaded with its bundle), the rest is built in one go
+      finish: async (coord) => {
+        const entry = WorldRing.entryFor(coord);
+        if (!entry?.ready || !layers()) return false;
+        let d = displays.current.get(entry.gridCoord);
+        if (d && d.version !== entry.version) { destroy(entry.gridCoord); d = null; }
+        if (!d) d = entry.parts ? assemble(entry) : start(entry);
+        if (!d) return false;
+        if (d.job) {
+          if (!d.job.loaded) await Promise.race([d.job.art, new Promise((resolve) => setTimeout(resolve, 600))]);
+          if (d.dead || !d.job || !d.job.loaded) return !!d.complete && !d.dead;
+          work(d, entry, Infinity);
+        }
+        return d.complete && !d.dead;
+      },
       // Hand a ring grid's sprites to the live layers: { tiles, objects, fields }, or null while it is not whole
       take: (coord) => {
         const d = displays.current.get(Number(coord));

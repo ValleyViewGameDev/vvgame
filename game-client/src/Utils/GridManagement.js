@@ -6,7 +6,7 @@ import NPCsInGridManager from '../GridState/GridStateNPCs';
 import playersInGridManager from '../GridState/PlayersInGrid';
 import GlobalGridStateTilesAndResources from '../GridState/GlobalGridStateTilesAndResources';
 import { mergeTiles } from './ResourceHelpers';
-import { centerCameraOnPlayer } from '../PlayerMovement';
+import { centerCameraOnPlayer, continueAfterCrossing } from '../PlayerMovement';
 import { hopOffSignpost } from './arrivalHop';
 import { earnTrophy } from '../GameFeatures/Trophies/TrophyUtils';
 import { showNotification } from '../UI/Notifications/Notifications';
@@ -560,14 +560,20 @@ export const changePlayerLocation = async (
   const handOver = async ({ grid, location, ownerUsername }) => {
     const entry = WorldRing.entryFor(target.gridCoord);
     if (!canHandOver() || !entry?.ready || fromGridCoord == null || !fromGridId || !isNum(arrival.x) || !isNum(arrival.y)) return null;
+    const t0 = performance.now();
     const masterResources = await loadMasterResources(); // both long loaded: nothing below waits on the network
     const tuning = await loadGlobalTuning();
+    // the next grid's picture, whole: if the player got here before it was finished, it is finished now
+    // (tens of ms, once) rather than re-seeding the whole board
+    const whole = await WorldRing.finishDisplay(target.gridCoord);
+    const tFinished = performance.now();
     // both pictures must be there to swap: this grid's, and the next grid's drawn whole. Else nothing is moved
-    const mine = takeLive();
-    if (!mine) return null;
+    const mine = whole ? takeLive() : null;
+    if (!mine) { console.warn(`🌍 [SEAMLESS] no hand-over (${whole ? 'the live picture could not be taken' : 'the next grid is not drawn yet'}): re-seeding`); return null; }
     const next = WorldRing.takeDisplay(target.gridCoord);
     if (!next) {
       giveLive(mine, { tileTypes: GlobalGridStateTilesAndResources.getTiles(), resources: GlobalGridStateTilesAndResources.getResources() });
+      console.warn('🌍 [SEAMLESS] no hand-over (the next grid\'s picture could not be taken): re-seeding');
       return null;
     }
     const toGridId = String(grid._id);
@@ -648,6 +654,12 @@ export const changePlayerLocation = async (
     } finally {
       releaseRender();
     }
+    if (process.env.NODE_ENV !== 'production') {
+      const t1 = performance.now();
+      console.log(`🌍 [SEAMLESS] crossed by hand-over: ${Math.round(t1 - tFinished)} ms (of it one held frame)${tFinished - t0 > 2 ? `, after ${Math.round(tFinished - t0)} ms finishing the next grid` : ''}`);
+    }
+    // a tap that pointed into this grid carries on to it (PlayerMovement); a held key simply keeps stepping
+    setTimeout(() => continueAfterCrossing(dc, dr), 0);
 
     // 4. everything that need not be in that frame
     try {
@@ -746,6 +758,7 @@ export const changePlayerLocation = async (
         // crossed by hand-over: nothing was rebuilt, nothing more to do before the commit below
       } else if (seamless) {
         // the next grid's picture was not whole yet: re-seed behind a held frame (the first prototype's crossing)
+        let crossedBy = null;
         holdRender();
         try {
           // the grid being left stays on screen as part of the ring: keep its live picture before the stores are re-seeded
@@ -766,10 +779,12 @@ export const changePlayerLocation = async (
             const dc = (b.settlementCol * 8 + b.gridCol) - (a.settlementCol * 8 + a.gridCol);
             const dr = (b.settlementRow * 8 + b.gridRow) - (a.settlementRow * 8 + a.gridRow);
             animateRemotePC(playerId, { x: fromPosition.x - dc * 64, y: fromPosition.y - dr * 64 }, { x: arrived.x, y: arrived.y }, playersInGridManager.tileSize);
+            crossedBy = { dc, dr };
           }
         } finally {
           releaseRender();
         }
+        if (crossedBy) setTimeout(() => continueAfterCrossing(crossedBy.dc, crossedBy.dr), 0);
       } else {
         arrived = await arrive({ grid, location, spawn: null, ownerUsername: ownerUsername ?? null });
 

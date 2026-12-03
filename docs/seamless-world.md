@@ -12,6 +12,28 @@ hand-over itself on the real renderer (the login scene's 4,096 ground sprites, 2
 water field taken out of the live layers and put back: 1.7 ms + 0.6 ms, the board unchanged). The
 full crossing in a live grid needs a developer sign-in and has not been watched since this pass.
 
+**Third pass, same day.** The owner ran the hand-over at the far zoom: the transitions were not
+smooth and every neighbour blinked out at a crossing; a held key and a tap-walk stopped at the border.
+Found by reading (it could not be reproduced without a developer sign-in), three faults that fed each
+other:
+1. At the far zoom all eight ring grids are in view and were built at once, each getting a row a
+   frame: none was whole for seconds. Now ONE grid is built at a time, the nearest to the middle of
+   the view first, with the whole frame budget.
+2. A crossing into a grid not yet whole fell back to re-seeding. Now the grid being stepped into is
+   finished on the spot (`WorldRing.finishDisplay`) and handed over as usual.
+3. The re-seed path emptied the ring: mid-change the stores describe the next grid while React still
+   holds the last grid's id, the ring's effect read that as "no grid" and dropped everything, and all
+   eight were fetched and drawn again. The effect now leaves the ring alone when the two disagree.
+   (This is also why NPCs "came back" differently: the grid left was redrawn from the server's copy,
+   not from how it stood.)
+
+Movement is continuous across a seamless crossing: a held key keeps stepping (the edge step no
+longer stops movement when the crossing is seamless), and a tap that pointed into the next grid is
+walked on to after the crossing (`PlayerMovement.continueAfterCrossing`).
+
+The dev console says what each crossing did: `🌍 [SEAMLESS] crossed by hand-over: N ms`, or
+`no hand-over (...): re-seeding`, and `🌍 [WORLD RING] dropped (...)` if the ring is ever emptied.
+
 ## How to turn it on
 
 Settings (Profile panel) > **Seamless world: is ON**, on a developer account. It is kept in this
