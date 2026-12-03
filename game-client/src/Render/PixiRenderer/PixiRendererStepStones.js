@@ -31,6 +31,21 @@ function stoneTextures() {
   return textures;
 }
 
+/** Lay a tile map's step stones into `layer`, at the grid's own origin (also the grids drawn around the live one: PixiRendererWorldRing). */
+export function addStepStones(layer, tileTypes, TILE_SIZE) {
+  const stones = layoutStepStones(tileTypes);
+  if (!stones.length) return;
+  const tex = stoneTextures();
+  for (const st of stones) {
+    const sprite = new Sprite(tex[st.shape % tex.length]);
+    sprite.anchor.set(0.5);
+    sprite.x = st.x * TILE_SIZE;
+    sprite.y = st.y * TILE_SIZE;
+    sprite.scale.set((st.r * TILE_SIZE) / STONE_TEX_R);
+    layer.addChild(sprite);
+  }
+}
+
 const PixiRendererStepStones = ({ app, tileTypes, TILE_SIZE }) => {
   const layerRef = useRef(null);
 
@@ -52,17 +67,7 @@ const PixiRendererStepStones = ({ app, tileTypes, TILE_SIZE }) => {
     const layer = layerRef.current;
     if (!layer) return;
     layer.removeChildren().forEach((c) => c.destroy());
-    const stones = layoutStepStones(tileTypes);
-    if (!stones.length) return;
-    const tex = stoneTextures();
-    for (const st of stones) {
-      const sprite = new Sprite(tex[st.shape % tex.length]);
-      sprite.anchor.set(0.5);
-      sprite.x = st.x * TILE_SIZE;
-      sprite.y = st.y * TILE_SIZE;
-      sprite.scale.set((st.r * TILE_SIZE) / STONE_TEX_R);
-      layer.addChild(sprite);
-    }
+    addStepStones(layer, tileTypes, TILE_SIZE);
   }, [app, tileTypes, TILE_SIZE]);
 
   return null;

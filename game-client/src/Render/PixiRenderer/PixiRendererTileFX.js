@@ -36,6 +36,7 @@ import { useEffect, useRef } from 'react';
 import { Container, Sprite, Texture, Filter, SCALE_MODES } from 'pixi.js-legacy';
 import PixiCamera from './PixiCamera';
 import { drawTileCoverage } from './PixiRendererTileTextures';
+import { registerLiveHooks, fieldShift } from './liveDisplay';
 
 const MASK_PX = 24; // mask texels per tile for the field masks: enough to carry the grass lip's soft edge
 
@@ -64,6 +65,7 @@ uniform highp vec4 inputSize;   // Pixi declares these highp in its vertex shade
 uniform highp vec4 outputFrame;
 uniform float uTime;
 uniform vec2 uOrigin;
+uniform vec2 uShift;
 uniform float uZoom;
 uniform float uTile;
 uniform float uFade;
@@ -115,7 +117,7 @@ void main() {
   if (m.a < 0.01 || uFade <= 0.0) { gl_FragColor = vec4(0.0); return; }
   float edge = m.a;
   vec2 screen = vTextureCoord * inputSize.xy + outputFrame.xy;
-  vec2 p = (screen - uOrigin) / (uZoom * uTile);   // world position in tiles
+  vec2 p = (screen - uOrigin) / (uZoom * uTile) + uShift;   // world position in tiles (uShift: the seamless world's running origin, liveDisplay.js)
   float t = uTime;
   float r = (ridges(p, t) * 0.8 + ridges(p * 1.9 + 3.1, t * 1.2) * 0.3) * patches(p, t);
   float s = sparkle(p, t);
@@ -219,7 +221,55 @@ function findEligible(tileTypes) {
   return out;
 }
 
+/**
+ * The field effects of one grid's tile map: for each FIELD_FX type it holds, a mask sprite the size
+ * of the grid with the type's shader over it ({ type, sprite, filter, cfg }), placed at the grid's
+ * own origin. Shared with the grids drawn around the live one (PixiRendererWorldRing), which add the
+ * sprites to their own layer and keep the uniforms current with `updateField`.
+ */
+export function buildFields(tileTypes, TILE_SIZE) {
+  const fields = [];
+  if (!tileTypes?.length) return fields;
+  const rows = tileTypes.length, cols = tileTypes[0]?.length || 0;
+  for (const [type, cfg] of Object.entries(FIELD_FX)) {
+    const canvas = document.createElement('canvas');
+    canvas.width = cols * MASK_PX; canvas.height = rows * MASK_PX;
+    const ctx = canvas.getContext('2d');
+    let any = false;
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) {
+        if (tileTypes[row][col] !== type) continue;
+        any = true;
+        ctx.save();
+        ctx.translate(col * MASK_PX, row * MASK_PX);
+        drawTileCoverage(ctx, MASK_PX, type, row, col, tileTypes); // the tile, minus what grows over it
+        ctx.restore();
+      }
+    }
+    if (!any) continue;
+    const sprite = new Sprite(Texture.from(canvas, { scaleMode: SCALE_MODES.LINEAR }));
+    sprite.width = cols * TILE_SIZE; sprite.height = rows * TILE_SIZE;
+    const filter = new Filter(undefined, cfg.fragment(), { uTime: 0, uOrigin: [0, 0], uShift: [0, 0], uZoom: 1, uTile: TILE_SIZE, uFade: 1 });
+    filter.padding = 0;
+    sprite.filters = [filter];
+    fields.push({ type, sprite, filter, cfg });
+  }
+  return fields;
+}
+
+/** A field's shader follows the camera and the clock (`world`: the world container; `now`: ms). */
+export function updateField(f, world, TILE_SIZE, now) {
+  const zoom = world.scale.x, tilePx = TILE_SIZE * zoom, u = f.filter.uniforms, shift = fieldShift();
+  u.uTime = now / 1000; u.uOrigin[0] = world.x; u.uOrigin[1] = world.y; u.uZoom = zoom;
+  u.uShift[0] = shift.x; u.uShift[1] = shift.y;
+  u.uFade = Math.max(0, Math.min(1, (tilePx - f.cfg.minTilePx) / 8));
+  f.sprite.visible = u.uFade > 0;
+}
+
+export const destroyFields = (fields) => { for (const f of fields || []) { try { f.sprite.destroy({ texture: true, baseTexture: true }); } catch (_) { /* gone */ } } };
+
 const PixiRendererTileFX = ({ app, tileTypes, TILE_SIZE, atlasTick = 0 }) => {
+  const adoptedRef = useRef(null); // the tile map whose fields were handed over already built (a seamless crossing, liveDisplay.js)
   const layerRef = useRef(null);
   const texRef = useRef(null);
   const eligibleRef = useRef([]);
@@ -251,53 +301,36 @@ const PixiRendererTileFX = ({ app, tileTypes, TILE_SIZE, atlasTick = 0 }) => {
     texRef.current = { soft: Texture.from(canvas) };
 
     // the field shaders, rebuilt from the tile map (a new grid, or a converted tile)
-    const buildFields = () => {
-      for (const f of fieldsRef.current) { try { f.sprite.destroy({ texture: true, baseTexture: true }); } catch (_) { /* gone */ } }
-      fieldsRef.current = [];
-      const tileTypes = tileTypesRef.current;
-      if (!tileTypes?.length) return;
-      const rows = tileTypes.length, cols = tileTypes[0]?.length || 0;
-      for (const [type, cfg] of Object.entries(FIELD_FX)) {
-        const canvas = document.createElement('canvas');
-        canvas.width = cols * MASK_PX; canvas.height = rows * MASK_PX;
-        const ctx = canvas.getContext('2d');
-        let any = false;
-        for (let row = 0; row < rows; row++) {
-          for (let col = 0; col < cols; col++) {
-            if (tileTypes[row][col] !== type) continue;
-            any = true;
-            ctx.save();
-            ctx.translate(col * MASK_PX, row * MASK_PX);
-            drawTileCoverage(ctx, MASK_PX, type, row, col, tileTypes); // the tile, minus what grows over it
-            ctx.restore();
-          }
-        }
-        if (!any) continue;
-        const sprite = new Sprite(Texture.from(canvas, { scaleMode: SCALE_MODES.LINEAR }));
-        sprite.width = cols * TILE_SIZE; sprite.height = rows * TILE_SIZE;
-        const filter = new Filter(undefined, cfg.fragment(), { uTime: 0, uOrigin: [0, 0], uZoom: 1, uTile: TILE_SIZE, uFade: 1 });
-        filter.padding = 0;
-        sprite.filters = [filter];
-        layer.addChild(sprite);
-        fieldsRef.current.push({ type, sprite, filter, cfg });
-      }
+    const rebuildFields = () => {
+      destroyFields(fieldsRef.current);
+      fieldsRef.current = buildFields(tileTypesRef.current, TILE_SIZE);
+      for (const f of fieldsRef.current) layer.addChild(f.sprite);
     };
-    buildFields();
-    layerRef.current.__buildFields = buildFields;
+    rebuildFields();
+    layerRef.current.__buildFields = rebuildFields;
+    // the seamless world hands a grid's fields in and out with the rest of its picture (liveDisplay.js)
+    const unregister = registerLiveHooks('fields', {
+      take: () => {
+        const fields = fieldsRef.current; fieldsRef.current = [];
+        for (const f of fields) f.sprite.parent?.removeChild(f.sprite);
+        // nothing in flight belongs to the next grid
+        for (const fx of activeRef.current) { try { fx.container.destroy({ children: true }); } catch (_) { /* gone */ } }
+        activeRef.current = []; eligibleRef.current = [];
+        return fields;
+      },
+      give: (fields, identity) => {
+        destroyFields(fieldsRef.current);
+        fieldsRef.current = fields;
+        for (const f of fields) { f.sprite.position.set(0, 0); layer.addChild(f.sprite); }
+        adoptedRef.current = identity.tileTypes;
+      },
+    });
 
     let lastSchedule = 0;
     const tick = () => {
       const now = performance.now();
       // 0. the field shaders follow the camera and the clock
-      if (fieldsRef.current.length) {
-        const zoom = world.scale.x, tilePx = TILE_SIZE * zoom;
-        for (const f of fieldsRef.current) {
-          const u = f.filter.uniforms;
-          u.uTime = now / 1000; u.uOrigin[0] = world.x; u.uOrigin[1] = world.y; u.uZoom = zoom;
-          u.uFade = Math.max(0, Math.min(1, (tilePx - f.cfg.minTilePx) / 8));
-          f.sprite.visible = u.uFade > 0;
-        }
-      }
+      for (const f of fieldsRef.current) updateField(f, world, TILE_SIZE, now);
       // 1. advance the effects in flight
       const active = activeRef.current;
       for (let i = active.length - 1; i >= 0; i--) {
@@ -330,10 +363,11 @@ const PixiRendererTileFX = ({ app, tileTypes, TILE_SIZE, atlasTick = 0 }) => {
     if (process.env.NODE_ENV !== 'production') window.__tileFx = () => ({ eligible: eligibleRef.current.length, active: activeRef.current.length, fields: fieldsRef.current.map((f) => f.type), fps: Math.round(app.ticker.FPS) }); // dev hook
 
     return () => {
+      unregister();
       try { app.ticker.remove(tick); } catch (_) { /* app gone */ }
       for (const fx of activeRef.current) { try { fx.container.destroy({ children: true }); } catch (_) { /* gone */ } }
       activeRef.current = [];
-      for (const f of fieldsRef.current) { try { f.sprite.destroy({ texture: true, baseTexture: true }); } catch (_) { /* gone */ } }
+      destroyFields(fieldsRef.current);
       fieldsRef.current = [];
       const tex = texRef.current; texRef.current = null;
       if (tex) { try { tex.soft.destroy(true); } catch (_) { /* gone */ } }
@@ -347,7 +381,9 @@ const PixiRendererTileFX = ({ app, tileTypes, TILE_SIZE, atlasTick = 0 }) => {
     activeRef.current = [];
     eligibleRef.current = findEligible(tileTypes);
     tileTypesRef.current = tileTypes;
-    layerRef.current?.__buildFields?.();
+    const adopted = adoptedRef.current === tileTypes; // handed over already built: keep them
+    adoptedRef.current = null;
+    if (!adopted) layerRef.current?.__buildFields?.();
   }, [tileTypes]);
 
   // The atlas landing brings the grass lip pieces: the field masks are cut again with them

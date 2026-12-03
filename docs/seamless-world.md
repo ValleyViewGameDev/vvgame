@@ -5,9 +5,12 @@ grid in memory, drawn, and walked into without a break; not on a homestead; from
 Town and Valley grids around it (homestead cells stay the plain green field); behind a debug toggle
 in Settings, developers only. The long-term direction is docs/phase-3-contract.md §3.
 
-**Status: built, not yet seen running.** The data rules are tested and the board still renders with
-the switch off, but the ring itself and the crossing have not been watched in a live grid (that takes
-a developer sign-in). Expect a round of fixes.
+**Status (2026-12-02, second pass).** The owner ran the first version: "pretty good", but the
+crossing was noticeable, the neighbours' water did not shimmer and panels closed. This pass replaces
+the crossing with a HAND-OVER (below). What has been checked: the ring's data rules (tests), and the
+hand-over itself on the real renderer (the login scene's 4,096 ground sprites, 2,296 resources and
+water field taken out of the live layers and put back: 1.7 ms + 0.6 ms, the board unchanged). The
+full crossing in a live grid needs a developer sign-in and has not been watched since this pass.
 
 ## How to turn it on
 
@@ -27,26 +30,63 @@ browser only (`localStorage` `vv:seamlessWorld`), never on the player. Off, noth
   sprites where they stood. A grid is built only when the view comes near it, hidden while off
   screen and culled sprite by sprite while on it. Hidden at settlement and frontier zoom. Looking
   around (wheel, drag) may now leave the live grid by one grid on every side.
-- **Crossing** (`PlayerMovement.js`, `Transit.js`, `Utils/GridManagement.js`): a step off the edge
-  lands on the tile it points at in the next grid (not at that grid's signpost), if that tile can
-  be walked on; a blocked tile stops the step like any obstacle. Nothing fades: the board holds its
-  last frame (`renderHold.js`) while the stores are re-seeded, the grid just left is adopted into
-  the ring from its live state, the ring is re-laid around the new grid, and the step's own tween
-  carries the player across. `enter-grid` is sent after, as the prefetched crossing already did.
-  A neighbour that is not loaded yet (or a homestead) still uses the old fade crossing.
+- **Crossing** (`PlayerMovement.js`, `Transit.js`, `Utils/GridManagement.js` `handOver`): a step off
+  the edge lands on the tile it points at in the next grid (not at that grid's signpost), if that
+  tile can be walked on; a blocked tile stops the step like any obstacle. Nothing fades, and panels
+  stay open.
+
+### The hand-over: nothing is rebuilt at a crossing
+
+The first version re-seeded the live grid at every crossing: the renderers threw away ~6,900 sprites
+and built the next grid's, the ring built the grid just left a second time, and the board held its
+last frame for as long as that took. None of it needs building. The grid walked INTO is already
+drawn, as a ring grid; the grid walked OUT OF is already drawn, as the live one. So a crossing only
+swaps where those sprites sit (`Render/PixiRenderer/liveDisplay.js`):
+
+1. `takeLive()`: the live grid's ground (one container, moved whole), its resource sprites and its
+   water field leave the live layers; the renderers forget them.
+2. The ring adopts them as its picture of the grid just left (`WorldRing.adoptLive(..., parts)`),
+   and gives up its picture of the grid walked into (`WorldRing.takeDisplay`).
+3. `giveLive()`: that picture goes into the live layers, with the very `tileTypes` and `resources`
+   arrays the stores are about to hold. When React delivers those arrays, the renderers' effects
+   see they are the handed-over ones and keep the sprites (PixiRenderer's tile and resource effects,
+   PixiRendererTileFX's fields).
+4. The stores are seeded from what the ring already holds, React is told in ONE synchronous commit
+   (`flushSync`), the camera and the ring are re-based a grid over, and the step's own tween carries
+   the player across. The board holds one frame at most, while React's own lists (NPCs, the player's
+   record) land. `enter-grid` is sent after, unawaited, as the prefetched crossing always did.
+
+If the next grid's picture is not whole yet (the player reached the edge before it finished
+building), the crossing falls back to the first version's re-seed behind a held frame; if it is not
+loaded at all, to the old fade.
+
+Also in this pass:
+- **Water shimmers in the ring.** Each ring grid gets the live grid's water shader over its own mask
+  (`PixiRendererTileFX.buildFields`, shared). The shader paints in world space, whose origin jumps a
+  grid at every crossing, so it adds a running offset (`liveDisplay.fieldShift`) and the pattern
+  carries on across the border. Step stones are laid in ring grids too.
+- **Ring grids are built a little at a time** (4 ms a frame, starting when the view is 20 tiles
+  away) and shown only when whole, so approaching an edge does not hitch. More than four built are
+  trimmed, farthest first.
+- **Side effects are quieter:** the ambient effect and the music carry on when the next grid uses
+  the same ones; the status line speaks only when the kind of place changes (town to valley); the
+  atlas pages of the live grid and the whole ring are kept on the GPU, the rest let go.
 
 ## What it does not do yet
 
-- Ring grids are pictures: NPCs do not move, water does not shimmer, step stones are not laid,
-  buildings show no status marks, nothing there can be tapped.
+- Ring grids are still pictures apart from the water: NPCs stand still, buildings show no status
+  marks, lava does not bubble, nothing there can be tapped.
 - NPCs appear and vanish at the border: the grid entered comes alive, the grid left freezes.
-- The crossing is a held frame, not a true continuous scroll: expect a short hitch (the time it
-  takes to seed the next grid), and whatever else re-seeding does today (panels close, the status
-  line changes, music and ambient effects restart per grid).
+  (Owner: not a worry for now.)
+- The one synchronous React commit at a crossing re-renders the app with a new grid. Its cost has
+  not been measured in a live grid; if a hitch remains, that is where to look next.
 - East and west neighbours sort behind the live grid as a whole, so wide art hanging over that
   border can draw under a figure standing beside it.
-- Walking back into the grid just left fades until its bundle has been fetched again (a moment).
+- Walking back into the grid just left waits (silently, a moment) until the last crossing is
+  confirmed by the server, and fades if its bundle has not been fetched again yet.
 - Diagonal steps off a corner cross by the east or west side.
+- On phones the water shader's `mediump` precision may coarsen the pattern after many crossings in
+  one direction (the running offset grows by 64 tiles a grid).
 
 ## Costs and risks to judge it by
 
@@ -67,6 +107,7 @@ browser only (`localStorage` `vv:seamlessWorld`), never on the player. Off, noth
 | Ring data, tests | `game-client/src/World/WorldRing.js`, `WorldRing.test.js` (dev console: `__worldRing`) |
 | Ring drawing | `game-client/src/Render/PixiRenderer/PixiRendererWorldRing.js` |
 | Shared resource builder | `game-client/src/Render/PixiRenderer/resourceSprites.js` |
+| The hand-over | `game-client/src/Render/PixiRenderer/liveDisplay.js` (dev console: `__liveDisplay`) |
 | Held frame | `game-client/src/Render/PixiRenderer/renderHold.js` |
 | Pan room | `PixiCamera.setBoundsPad` |
-| The crossing | `PlayerMovement.js` (edge step), `Transit.js` (`seamlessArrival`), `GridManagement.js` (`seamless`) |
+| The crossing | `PlayerMovement.js` (edge step), `Transit.js` (`seamlessArrival`), `GridManagement.js` (`handOver`; the held-frame re-seed is its fallback) |

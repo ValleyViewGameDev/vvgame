@@ -144,13 +144,15 @@ export function setCentre(gridCoord, gridType, opts = {}) {
 /**
  * Keep drawing a grid the player is walking out of: its live tiles, resources and NPCs become its
  * ring entry (no bundle yet; `refresh` fetches one). Call BEFORE the stores are seeded with the next grid.
+ * The arrays are kept by reference: they are the identity its sprites are handed back under.
  */
-export function adoptLive(gridCoord, { tiles, resources, npcs }) {
+export function adoptLive(gridCoord, { tiles, resources, npcs, parts = null }) {
   const at = globalCell(gridCoord);
   if (!at || !isSeamlessWorldOn() || !Array.isArray(tiles) || !tiles.length) return;
   const key = Number(gridCoord);
   const old = entries.get(key);
-  const entry = { gridCoord: key, row: at.row, col: at.col, dr: 0, dc: 0, ready: true, tiles, resources: resources || [], npcs: npcList(npcs), bundle: null, fetchedAt: 0, failedAt: 0, refused: false, fetching: false, version: (old?.version || 0) + 1 };
+  // `parts`: the live grid's own drawn sprites, handed over (liveDisplay.takeLive): the ring shows those, building nothing
+  const entry = { gridCoord: key, row: at.row, col: at.col, dr: 0, dc: 0, ready: true, tiles, resources: resources || [], npcs: npcList(npcs), parts, bundle: null, fetchedAt: 0, failedAt: 0, refused: false, fetching: false, version: (old?.version || 0) + 1 };
   place(entry);
   entries.set(key, entry);
 }
@@ -174,20 +176,27 @@ export function entryFor(gridCoord) { return entries.get(Number(gridCoord)) || n
 
 export function getEntries() { return [...entries.values()]; }
 
-let displayPreparer = null;
-/** The renderer registers how to finish drawing the ring NOW (PixiRendererWorldRing). */
-export function setDisplayPreparer(fn) { displayPreparer = fn || null; }
-/** Resolves when every ring grid near the view is built and its art placed, or after `timeoutMs`. */
+let display = null;
+/** The renderer registers what it can do with the ring's picture: { prepare, place, take } (PixiRendererWorldRing). */
+export function setDisplayHooks(hooks) { display = hooks || null; }
+/** Resolves when every ring grid being drawn is whole and its art placed, or after `timeoutMs`. */
 export function prepareDisplay(timeoutMs = 400) {
-  if (!displayPreparer) return Promise.resolve();
+  if (!display) return Promise.resolve();
   return Promise.race([
-    Promise.resolve().then(displayPreparer).catch((e) => console.warn('⚠️ [WORLD RING] prepare failed:', e)),
+    Promise.resolve().then(display.prepare).catch((e) => console.warn('⚠️ [WORLD RING] prepare failed:', e)),
     new Promise((resolve) => setTimeout(resolve, timeoutMs)),
   ]);
 }
+/** Place and cull the ring for the next frame, now (a hand-over: the grid given to the ring is assembled). */
+export function placeDisplay() { try { display?.place(); } catch (e) { console.warn('⚠️ [WORLD RING] place failed:', e); } }
+/**
+ * Take a ring grid's drawn sprites to make it the live grid ({ tiles, objects, fields } for
+ * liveDisplay.giveLive), or null when it is not drawn whole yet. The ring's picture of it is gone after.
+ */
+export function takeDisplay(gridCoord) { try { return display ? display.take(gridCoord) : null; } catch (e) { console.warn('⚠️ [WORLD RING] take failed:', e); return null; } }
 export function hasRing() { return !!centre; }
 export function subscribe(cb) { listeners.add(cb); return () => listeners.delete(cb); }
 
-const WorldRing = { setCentre, adoptLive, refresh, bundleFor, entryFor, getEntries, hasRing, subscribe, shiftGridCoord, setDisplayPreparer, prepareDisplay, GRID_TILES };
+const WorldRing = { setCentre, adoptLive, refresh, bundleFor, entryFor, getEntries, hasRing, subscribe, shiftGridCoord, setDisplayHooks, prepareDisplay, placeDisplay, takeDisplay, GRID_TILES };
 if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') window.__worldRing = WorldRing;
 export default WorldRing;

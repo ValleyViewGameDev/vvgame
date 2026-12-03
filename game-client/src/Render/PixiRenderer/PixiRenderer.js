@@ -59,6 +59,7 @@ import { footprintOf, coversTile } from '../../Utils/footprint';
 import { loadResourceArt, buildResourceSprite } from './resourceSprites';
 import PixiRendererWorldRing from './PixiRendererWorldRing';
 import { setHoldApp } from './renderHold';
+import { registerLiveHooks, removeMany } from './liveDisplay';
 import { skillsBySource as buildSkillsBySource, useBuildingOffers } from '../../Utils/buildingStatus';
 import { getDerivedLevel } from '../../Utils/playerManagement';
 import { getMasterXPLevels } from '../../Utils/TuningManager';
@@ -439,6 +440,12 @@ const PixiRenderer = ({
   const resourceContainerRef = useRef(null);
   const npcContainerRef = useRef(null);
   const resourceSpritesRef = useRef([]); // the resource sprites in the shared objects layer
+  // A seamless crossing HANDS this grid's sprites over instead of rebuilding them (liveDisplay.js): the
+  // very arrays the stores were seeded with, whose arrival as props the two effects below must not redraw
+  const tileBoxRef = useRef(null); // the ONE child of the tiles layer that holds this grid's ground sprites: a hand-over moves it whole
+  const adoptedTilesRef = useRef(null);
+  const adoptedResourcesRef = useRef(null);
+  const unregisterLiveRef = useRef(null);
   // pcContainerRef removed - now managed by PixiRendererPCs component
   const overlayContainerRef = useRef(null);
 
@@ -832,6 +839,31 @@ const PixiRenderer = ({
         getResourceSprites: () => resourceSpritesRef.current,
       });
 
+      // The seamless world hands whole grids' sprites in and out of these layers (liveDisplay.js)
+      unregisterLiveRef.current = registerLiveHooks('board', {
+        take: () => {
+          const tiles = tileSpritePool.current, objects = resourceSpritesRef.current, tileBox = tileBoxRef.current;
+          if (!tileBox || tileBox.destroyed) return null;
+          tileSpritePool.current = []; resourceSpritesRef.current = []; tileBoxRef.current = null;
+          resourceRenderVersionRef.current += 1; // a resource render still loading art must not land in the next grid
+          tileContainerRef.current?.removeChildren(); // the box, whole: its sprites stay in it
+          removeMany(resourceContainerRef.current, objects);
+          return { tiles, tileBox, objects };
+        },
+        give: (parts, identity) => {
+          const tileLayer = tileContainerRef.current, objectLayer = resourceContainerRef.current;
+          if (!tileLayer || !objectLayer) return;
+          tileLayer.removeChildren();
+          parts.tileBox.position.set(0, 0);
+          tileLayer.addChild(parts.tileBox); // the ground, whole: one container, its sprites already in it
+          for (const obj of parts.objects) { obj.renderable = true; objectLayer.addChild(obj); }
+          tileSpritePool.current = parts.tiles; resourceSpritesRef.current = parts.objects; tileBoxRef.current = parts.tileBox;
+          adoptedTilesRef.current = identity.tileTypes; adoptedResourcesRef.current = identity.resources;
+          viewCullingRef.current?.invalidate();
+        },
+        hideActors: () => { for (const obj of Object.values(npcDisplayObjects.current)) if (obj && !obj.destroyed) obj.visible = false; },
+      });
+
       // Wire up AmbientVFXManager with PixiJS app and world container
       // Pass TILE_SIZE as the base tile size - this is the constant rendering size (e.g., 40)
       // that doesn't change with zoom, ensuring ambient effects render at correct world coordinates
@@ -896,6 +928,7 @@ const PixiRenderer = ({
         CombatFX.detach();
         ActorShadows.detach();
         setHoldApp(null);
+        unregisterLiveRef.current?.(); unregisterLiveRef.current = null;
         StoryFX.detach();
         viewCullingRef.current?.detach();
         viewCullingRef.current = null;
@@ -970,6 +1003,13 @@ const PixiRenderer = ({
     if (!tileContainerRef.current || !grid || !tileTypes) return;
 
     const tileContainer = tileContainerRef.current;
+    // these tiles were handed over already drawn (a seamless crossing, liveDisplay.js): nothing to do.
+    // Any later change to them (a converted tile) arrives as a new array and redraws as usual
+    if (adoptedTilesRef.current) {
+      const adopted = adoptedTilesRef.current === tileTypes;
+      adoptedTilesRef.current = null;
+      if (adopted && atlasTickSeen.current === atlasTick) return;
+    }
     const t0 = performance.now();
 
     const rows = grid.length;
@@ -1010,8 +1050,16 @@ const PixiRenderer = ({
     }
     pool.length = i; // a smaller grid drops the unused tail (sprites are plain quads, GC is fine)
 
-    tileContainer.removeChildren();
-    for (const group of byTexture.values()) for (const sprite of group) tileContainer.addChild(sprite);
+    // the sprites live in one box inside the layer, so a seamless crossing can move a grid's ground whole (liveDisplay.js)
+    let tileBox = tileBoxRef.current;
+    if (!tileBox || tileBox.destroyed || tileBox.parent !== tileContainer) {
+      tileBox = new Container();
+      tileContainer.removeChildren();
+      tileContainer.addChild(tileBox);
+      tileBoxRef.current = tileBox;
+    }
+    tileBox.removeChildren();
+    for (const group of byTexture.values()) for (const sprite of group) tileBox.addChild(sprite);
     viewCullingRef.current?.invalidate(); // the pooled sprites moved: re-check what is in view
 
     if (process.env.NODE_ENV !== 'production') {
@@ -1028,6 +1076,13 @@ const PixiRenderer = ({
     // Increment render version to invalidate any in-flight async renders
     resourceRenderVersionRef.current += 1;
     const thisRenderVersion = resourceRenderVersionRef.current;
+
+    // these resources were handed over already drawn (a seamless crossing, liveDisplay.js): keep them
+    if (adoptedResourcesRef.current) {
+      const adopted = adoptedResourcesRef.current === resources;
+      adoptedResourcesRef.current = null;
+      if (adopted) return;
+    }
 
     // Clear existing resources immediately (only ours: the layer also holds the NPCs and the PC)
     for (const child of resourceSpritesRef.current) child.parent?.removeChild(child);

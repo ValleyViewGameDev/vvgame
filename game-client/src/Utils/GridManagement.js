@@ -1,5 +1,6 @@
 import API_BASE from '../config';
 import axios from 'axios';
+import { flushSync } from 'react-dom';
 import { initializeGridFromData } from '../AppInit';
 import NPCsInGridManager from '../GridState/GridStateNPCs';
 import playersInGridManager from '../GridState/PlayersInGrid';
@@ -22,6 +23,8 @@ import WorldRing from '../World/WorldRing';
 import { isSeamlessWorldOn } from '../World/seamlessWorld';
 import { hold as holdRender, release as releaseRender } from '../Render/PixiRenderer/renderHold';
 import { animateRemotePC } from '../Render/RenderAnimatePosition';
+import { canHandOver, takeLive, giveLive, hideLiveActors, addFieldShift } from '../Render/PixiRenderer/liveDisplay';
+import PixiCamera from '../Render/PixiRenderer/PixiCamera';
 
 export const updateGridResource = async (
   gridId,
@@ -378,7 +381,7 @@ export const changePlayerLocation = async (
   // world, docs/phase-3-contract.md §3); then only the network path should fade.
   const fadeToBlackDone = seamless ? Promise.resolve() : startFade();
 
-  if (closeAllPanels) closeAllPanels();
+  if (closeAllPanels && !seamless) closeAllPanels(); // walking on through the world leaves the panels as they are (owner 2026-12-02)
 
   // ---------------------------------------------------------------- leave
   // §4.2: drain the from-grid's NPC position queue and the local PC's
@@ -547,6 +550,138 @@ export const changePlayerLocation = async (
   };
 
   /**
+   * A SEAMLESS crossing by hand-over (docs/seamless-world.md): the grid walked into is already drawn
+   * as a ring grid and the grid walked out of is already drawn as the live one, so nothing is built.
+   * The two pictures swap places (liveDisplay.js), the stores are seeded from what the ring holds, React
+   * is told in one synchronous commit, and the frame of reference moves a grid. No fade, no awaited
+   * request; the board holds one frame at most while React's own lists (NPCs, the player) catch up.
+   * Returns what `arrive` returns, or null when the hand-over cannot be done (the caller re-seeds).
+   */
+  const handOver = async ({ grid, location, ownerUsername }) => {
+    const entry = WorldRing.entryFor(target.gridCoord);
+    if (!canHandOver() || !entry?.ready || fromGridCoord == null || !fromGridId || !isNum(arrival.x) || !isNum(arrival.y)) return null;
+    const masterResources = await loadMasterResources(); // both long loaded: nothing below waits on the network
+    const tuning = await loadGlobalTuning();
+    // both pictures must be there to swap: this grid's, and the next grid's drawn whole. Else nothing is moved
+    const mine = takeLive();
+    if (!mine) return null;
+    const next = WorldRing.takeDisplay(target.gridCoord);
+    if (!next) {
+      giveLive(mine, { tileTypes: GlobalGridStateTilesAndResources.getTiles(), resources: GlobalGridStateTilesAndResources.getResources() });
+      return null;
+    }
+    const toGridId = String(grid._id);
+    const finalX = arrival.x, finalY = arrival.y;
+    const mergedLocation = { ...fromLocation, ...location, g: toGridId, x: finalX, y: finalY };
+    const updatedPlayer = {
+      ...currentPlayer,
+      location: mergedLocation,
+      hp: leave?.state?.hp ?? fromPC?.hp ?? currentPlayer.hp,
+      maxhp: leave?.state?.maxhp ?? fromPC?.maxhp ?? currentPlayer.maxhp,
+    };
+    const toGridCoord = location.gridCoord;
+    if (isNum(toGridCoord) && toGridCoord >= 0 && !isGridVisited(currentPlayer.gridsVisited, toGridCoord)) {
+      updatedPlayer.gridsVisited = toServerFormat(markGridVisited(currentPlayer.gridsVisited, toGridCoord));
+    }
+    const fromRegion = fromLocation.region || null, toRegion = grid.region ?? location.region ?? null;
+    if (toRegion && !(currentPlayer.regionsVisited || []).includes(toRegion)) {
+      updatedPlayer.regionsVisited = [...(currentPlayer.regionsVisited || []), toRegion];
+    }
+    const npcData = grid.NPCsInGrid && typeof grid.NPCsInGrid === 'object' && 'npcs' in grid.NPCsInGrid
+      ? grid.NPCsInGrid
+      : { npcs: grid.NPCsInGrid || {}, lastUpdated: grid.NPCsInGridLastUpdated || 0 };
+    const a = parseGridCoord(fromGridCoord), b = parseGridCoord(toGridCoord);
+    const dc = a && b ? (b.settlementCol * 8 + b.gridCol) - (a.settlementCol * 8 + a.gridCol) : 0;
+    const dr = a && b ? (b.settlementRow * 8 + b.gridRow) - (a.settlementRow * 8 + a.gridRow) : 0;
+
+    holdRender();
+    try {
+      // 1. the pictures swap: this grid's sprites go to the ring, the next grid's come to the live layers
+      WorldRing.adoptLive(fromGridCoord, {
+        tiles: GlobalGridStateTilesAndResources.getTiles(),
+        resources: GlobalGridStateTilesAndResources.getResources(),
+        npcs: NPCsInGridManager.getNPCsInGrid(fromGridId),
+        parts: mine,
+      });
+      hideLiveActors();
+      giveLive(next, { tileTypes: entry.tiles, resources: entry.resources });
+
+      // 2. the stores, as seedGridFromBundle seeds them, from what the ring already holds
+      leaveViewOnly();
+      GlobalGridStateTilesAndResources.setGridMeta({
+        gridId: toGridId,
+        gridType: grid.gridType ?? null,
+        gridCoord: grid.gridCoord ?? null,
+        templateKey: grid.templateKey ?? null,
+        ownerId: grid.ownerId ? String(grid.ownerId?._id ?? grid.ownerId) : null,
+        ownerUsername: ownerUsername ?? null,
+        isFTUECave: !!grid.isFTUECave,
+        region: grid.region ?? null,
+        settlementId: grid.settlementId ? String(grid.settlementId) : null,
+        frontierId: grid.frontierId ? String(grid.frontierId) : null,
+      });
+      GlobalGridStateTilesAndResources.setTiles(entry.tiles);
+      GlobalGridStateTilesAndResources.setResources(entry.resources);
+      await NPCsInGridManager.initializeFromData(toGridId, npcData);
+      await playersInGridManager.initializeForPlayer(toGridId, { ...updatedPlayer, _id: playerId });
+      playersInGridManager.updatePC(toGridId, playerId, { position: { x: finalX, y: finalY } }, { animate: false });
+      // one synchronous commit: the renderers' effects see the handed-over arrays arrive and keep the sprites
+      flushSync(() => {
+        setGrid(entry.tiles);
+        setTileTypes(entry.tiles);
+        setResources(entry.resources);
+        setGridId(toGridId);
+        setCurrentPlayer(updatedPlayer);
+      });
+      localStorage.setItem('player', JSON.stringify(updatedPlayer));
+      localStorage.setItem('gridId', toGridId);
+
+      // 3. the frame of reference: the world's origin is the live grid's corner, and it just moved a grid
+      addFieldShift(dc * 64, dr * 64);
+      WorldRing.setCentre(toGridCoord, grid.gridType, { playerId, frontierId: currentPlayer.frontierId || fromLocation.f });
+      PixiCamera.follow(finalX, finalY);
+      WorldRing.placeDisplay();
+      await waitForFrames(1); // React's own, non-urgent updates land (the NPC list, the player's record)
+      // the step itself: from the tile left behind (now just outside this grid) onto the arrival tile
+      if (fromPosition) animateRemotePC(playerId, { x: fromPosition.x - dc * 64, y: fromPosition.y - dr * 64 }, { x: finalX, y: finalY }, playersInGridManager.tileSize);
+      WorldRing.placeDisplay();
+    } finally {
+      releaseRender();
+    }
+
+    // 4. everything that need not be in that frame
+    try {
+      if (masterResources?.length && entry.resources.length) {
+        farmState.initializeAndProcessCompleted({ resources: entry.resources, gridId: toGridId, setResources, masterResources })
+          .catch((err) => console.error('🌾 [FarmState] load-time conversion failed:', err));
+        farmState.startSeedTimer({ gridId: toGridId, setResources, masterResources });
+      }
+      ambientVFXManager.setStoryFlags(updatedPlayer.storyFlags);
+      ambientVFXManager.onGridEnter(updatedPlayer.location, entry.tiles[0]?.length || 64, entry.tiles.length || 64, tuning?.closeZoom || playersInGridManager.tileSize);
+      soundManager.onGridEnter(updatedPlayer.location);
+      // the atlas pages of this grid AND of the ring stay on the GPU; the rest are let go
+      const ring = WorldRing.getEntries().filter((e) => e.ready);
+      prepareAtlasForGrid(gridTypes([entry.resources, ...ring.map((e) => e.resources)].flat(), [...Object.values(npcData.npcs || {}), ...ring.flatMap((e) => e.npcs)]), masterResources);
+    } catch (sideError) {
+      console.warn('⚠️ [SEAMLESS] after-crossing step failed:', sideError);
+    }
+    const gtype = location.gtype || grid.gridType || '';
+    if (gtype.startsWith('valley') && strings && !currentPlayer.trophies?.some((trophy) => trophy.name === 'Explore the Valley')) {
+      loadMasterTrophies()
+        .then((masterTrophies) => earnTrophy(playerId, 'Explore the Valley', 1, updatedPlayer, masterTrophies, setCurrentPlayer))
+        .then((result) => { if (result?.success) showNotification('Message', { title: strings[7002], message: strings[7021] }); })
+        .catch((error) => console.error('❌ Error awarding valley trophy:', error));
+    }
+    if (strings && fromRegion !== toRegion) {
+      if (toRegion) showNotification('Travel', { title: strings[10185] || 'Elsinore', message: `${strings[10182] || 'You are entering '}${toRegion}.` });
+      else if (fromRegion) showNotification('Travel', { title: strings[10185] || 'Elsinore', message: `${strings[10183] || 'You are leaving '}${fromRegion}.` });
+    }
+    // the status line only says so when the KIND of place changes (town to valley), not at every border
+    if (updateStatus && gtype && gtype !== (fromLocation.gtype || '')) updateGridStatus(gtype, ownerUsername ?? null, updateStatus, updatedPlayer, toGridId);
+    return { x: finalX, y: finalY, toGridId, gtype, updatedPlayer };
+  };
+
+  /**
    * The deferred `enter-grid` of a no-fade crossing was refused: put the
    * player back on the previous grid/tile through the fade path.
    */
@@ -582,7 +717,7 @@ export const changePlayerLocation = async (
   try {
     try {
       farmState.stopSeedTimer();
-      ambientVFXManager.onGridLeave();
+      if (!seamless) ambientVFXManager.onGridLeave(); // seamless: the same ambient effect carries on across the border (onGridEnter swaps it only if the next grid's differs)
       soundManager.onGridLeave();
     } catch (timerError) {
       console.warn('⚠️ [CLEANUP] Error stopping timers:', timerError);
@@ -606,8 +741,11 @@ export const changePlayerLocation = async (
       // TEMPORARY (see startFade above): the cached crossing is faster than the fade-to-black
       // (TransitionContext), so wait for black before swapping grids or the overlay never becomes visible.
       await fadeToBlackDone;
-      let arrived;
-      if (seamless) {
+      let arrived = seamless ? await handOver({ grid, location, ownerUsername: ownerUsername ?? null }) : null;
+      if (arrived) {
+        // crossed by hand-over: nothing was rebuilt, nothing more to do before the commit below
+      } else if (seamless) {
+        // the next grid's picture was not whole yet: re-seed behind a held frame (the first prototype's crossing)
         holdRender();
         try {
           // the grid being left stays on screen as part of the ring: keep its live picture before the stores are re-seeded
