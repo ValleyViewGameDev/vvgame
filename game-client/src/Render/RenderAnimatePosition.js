@@ -122,6 +122,30 @@ export function animateRemotePC(playerId, from, to, TILE_SIZE, durationMs = PC_A
 }
 
 /**
+ * A step that crosses into the next grid WITHOUT a fade (the seamless world, GridManagement.handOver):
+ * walk on from where the avatar is SEEN right now to `to`, both in the NEXT grid's numbers.
+ *
+ * The world's origin is the live grid's corner, so at a crossing every position jumps by a grid
+ * (`shift`: { x, y } tiles to add to the old grid's numbers; one grid north is y + 64). Whatever the
+ * last step left in renderPositions is in the OLD grid's numbers: animateRemotePC starts from it when it
+ * is there (so chained steps do not jump), and the last step's entry lingers a frame after it lands. A
+ * crossing that started its step from that leftover sent the avatar, and the camera that follows it,
+ * to the far side of the next grid and swept them back across it in one step's time: the whole board
+ * flashed (owner 2026-12-02). So the leftover is dropped and the step starts from the seen position,
+ * moved into the next grid's numbers. `fallback`: the tile left, in the old grid's numbers, when nothing
+ * is animating.
+ */
+export function animateAcrossGrids(playerId, fallback, shift, to, TILE_SIZE, durationMs = PC_ANIMATION_DURATION_MS) {
+  const seen = renderPositions[playerId] || fallback;
+  delete activeAnimations[playerId]; // the step in flight stops writing (its frame sees it was superseded)
+  delete renderPositions[playerId];
+  if (!seen || !Number.isFinite(seen.x) || !Number.isFinite(seen.y)) return null;
+  const from = { x: seen.x + shift.x, y: seen.y + shift.y };
+  animateRemotePC(playerId, from, to, TILE_SIZE, durationMs);
+  return from;
+}
+
+/**
  * Check if a player has an active animation
  */
 export function hasActiveAnimation(playerId) {

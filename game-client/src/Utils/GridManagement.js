@@ -22,7 +22,7 @@ import { prepareAtlasForGrid, gridTypes } from '../Render/PixiRenderer/AtlasText
 import WorldRing from '../World/WorldRing';
 import { isSeamlessWorldOn } from '../World/seamlessWorld';
 import { hold as holdRender, release as releaseRender } from '../Render/PixiRenderer/renderHold';
-import { animateRemotePC } from '../Render/RenderAnimatePosition';
+import { animateAcrossGrids, getVisualPosition } from '../Render/RenderAnimatePosition';
 import { canHandOver, takeLive, giveLive, hideLiveActors, addFieldShift } from '../Render/PixiRenderer/liveDisplay';
 import PixiCamera from '../Render/PixiRenderer/PixiCamera';
 
@@ -600,6 +600,7 @@ export const changePlayerLocation = async (
     const dc = a && b ? (b.settlementCol * 8 + b.gridCol) - (a.settlementCol * 8 + a.gridCol) : 0;
     const dr = a && b ? (b.settlementRow * 8 + b.gridRow) - (a.settlementRow * 8 + a.gridRow) : 0;
 
+    let seenFrom = null;
     holdRender();
     try {
       // 1. the pictures swap: this grid's sprites go to the ring, the next grid's come to the live layers
@@ -631,13 +632,23 @@ export const changePlayerLocation = async (
       await NPCsInGridManager.initializeFromData(toGridId, npcData);
       await playersInGridManager.initializeForPlayer(toGridId, { ...updatedPlayer, _id: playerId });
       playersInGridManager.updatePC(toGridId, playerId, { position: { x: finalX, y: finalY } }, { animate: false });
-      // one synchronous commit: the renderers' effects see the handed-over arrays arrive and keep the sprites
+      // the step itself: on from where the avatar is SEEN, which is now a grid away in this grid's numbers.
+      // Started BEFORE React commits, so every draw of the player from here on (the commit's own, the
+      // animation loop's) and the camera that follows it use this grid's numbers. A step started later
+      // picked up the last step's leftover position in the OLD grid's numbers and swept the camera
+      // across the whole grid (animateAcrossGrids)
+      seenFrom = animateAcrossGrids(playerId, fromPosition, { x: -dc * 64, y: -dr * 64 }, { x: finalX, y: finalY }, playersInGridManager.tileSize);
+      // one synchronous commit: the renderers' effects see the handed-over arrays arrive and keep the sprites.
+      // The player's record and the NPC list go in the SAME commit (the stores queued them a moment ago at
+      // normal priority, which lands a render later: a render with this grid's id and no player in it)
       flushSync(() => {
         setGrid(entry.tiles);
         setTileTypes(entry.tiles);
         setResources(entry.resources);
         setGridId(toGridId);
         setCurrentPlayer(updatedPlayer);
+        playersInGridManager.syncReact(toGridId, { replace: true });
+        NPCsInGridManager.syncReact(toGridId);
       });
       localStorage.setItem('player', JSON.stringify(updatedPlayer));
       localStorage.setItem('gridId', toGridId);
@@ -645,18 +656,20 @@ export const changePlayerLocation = async (
       // 3. the frame of reference: the world's origin is the live grid's corner, and it just moved a grid
       addFieldShift(dc * 64, dr * 64);
       WorldRing.setCentre(toGridCoord, grid.gridType, { playerId, frontierId: currentPlayer.frontierId || fromLocation.f });
-      PixiCamera.follow(finalX, finalY);
+      // the camera stays on the avatar where it is SEEN (mid-step), never on the tile it is heading for
+      const followSeen = () => { const at = getVisualPosition(playerId) || { x: finalX, y: finalY }; PixiCamera.follow(at.x, at.y); };
+      followSeen();
       WorldRing.placeDisplay();
-      await waitForFrames(1); // React's own, non-urgent updates land (the NPC list, the player's record)
-      // the step itself: from the tile left behind (now just outside this grid) onto the arrival tile
-      if (fromPosition) animateRemotePC(playerId, { x: fromPosition.x - dc * 64, y: fromPosition.y - dr * 64 }, { x: finalX, y: finalY }, playersInGridManager.tileSize);
+      await waitForFrames(1); // React's own, non-urgent updates land (the NPC figures)
+      followSeen();
       WorldRing.placeDisplay();
     } finally {
       releaseRender();
     }
     if (process.env.NODE_ENV !== 'production') {
       const t1 = performance.now();
-      console.log(`🌍 [SEAMLESS] crossed by hand-over: ${Math.round(t1 - tFinished)} ms (of it one held frame)${tFinished - t0 > 2 ? `, after ${Math.round(tFinished - t0)} ms finishing the next grid` : ''}`);
+      const at = (p) => (p ? `(${Math.round(p.x * 100) / 100}, ${Math.round(p.y * 100) / 100})` : 'nowhere');
+      console.log(`🌍 [SEAMLESS] crossed by hand-over: ${Math.round(t1 - tFinished)} ms (of it one held frame)${tFinished - t0 > 2 ? `, after ${Math.round(tFinished - t0)} ms finishing the next grid` : ''}; the step runs ${at(seenFrom)} to (${finalX}, ${finalY})`);
     }
     // a tap that pointed into this grid carries on to it (PlayerMovement); a held key simply keeps stepping
     setTimeout(() => continueAfterCrossing(dc, dr), 0);
@@ -778,7 +791,8 @@ export const changePlayerLocation = async (
           if (fromPosition && a && b) {
             const dc = (b.settlementCol * 8 + b.gridCol) - (a.settlementCol * 8 + a.gridCol);
             const dr = (b.settlementRow * 8 + b.gridRow) - (a.settlementRow * 8 + a.gridRow);
-            animateRemotePC(playerId, { x: fromPosition.x - dc * 64, y: fromPosition.y - dr * 64 }, { x: arrived.x, y: arrived.y }, playersInGridManager.tileSize);
+            // from the tile left, in this grid's numbers; never from the last step's leftover in the old grid's
+            animateAcrossGrids(playerId, fromPosition, { x: -dc * 64, y: -dr * 64 }, { x: arrived.x, y: arrived.y }, playersInGridManager.tileSize);
             crossedBy = { dc, dr };
           }
         } finally {

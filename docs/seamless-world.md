@@ -34,6 +34,29 @@ walked on to after the crossing (`PlayerMovement.continueAfterCrossing`).
 The dev console says what each crossing did: `🌍 [SEAMLESS] crossed by hand-over: N ms`, or
 `no hand-over (...): re-seeding`, and `🌍 [WORLD RING] dropped (...)` if the ring is ever emptied.
 
+**Fourth pass, same day: the flash.** The owner's console showed a clean hand-over (20 ms) and the
+board still flashed. The pictures were swapping correctly; the CAMERA was thrown. The avatar's step
+animation (`RenderAnimatePosition`) starts from `renderPositions[playerId]` when there is an entry, so
+chained steps do not jump, and a landed step's entry lingers one more frame. The world's origin is the
+live grid's corner, so at a crossing every position jumps a grid. The crossing step was started
+AFTER the swap, over a leftover still in the OLD grid's numbers (row 0, say, for a step north): the
+avatar, and the camera that follows it, started at row 0 of the NEW grid, 63 tiles from where they
+were seen, and swept back to row 63 in one step's 90 ms. At the far zoom that is the whole screen
+showing the next grid up (and the not yet loaded grids beyond it) for a few frames. Whether the
+leftover was still there was a race between a 16 ms timer and the frame, so it came and went.
+- `animateAcrossGrids` (RenderAnimatePosition.js, with tests that hold the fault): the crossing step
+  drops the leftover and starts from where the avatar is SEEN, moved into the next grid's numbers. A
+  step still in flight is carried over mid-stride.
+- It is started BEFORE React commits, so every draw of the player from then on is in the new numbers.
+- The camera is pointed at the seen position, not at the arrival tile (which was a tile ahead of the
+  avatar: a one-tile jerk forward and back).
+- The player's record and the NPC list are committed in the same synchronous React commit as the
+  grid id (they were a render late: one render with the new grid's id and no player in it).
+
+Found by reading and held by a unit test of the animation module; the crossing itself has still not
+been watched in a live grid from here. The crossing's console line now ends with where the step ran,
+e.g. `the step runs (39, 64) to (39, 63)`: the first number must be one tile from the second.
+
 ## How to turn it on
 
 Settings (Profile panel) > **Seamless world: is ON**, on a developer account. It is kept in this
