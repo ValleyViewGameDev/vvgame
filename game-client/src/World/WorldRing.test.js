@@ -75,3 +75,48 @@ test('walking east: the grid left is adopted from the live stores, shared grids 
   expect(WorldRing.bundleFor(TOWN).grid._id).toBe(`g${TOWN}`);       // fetched by itself (and `refresh` asks again after the commit)
   expect(WorldRing.entryFor(TOWN).tiles).toEqual([['d']]);           // the live picture is kept
 });
+
+describe('where the drawn world fades out (fadeSides)', () => {
+  const sidesOf = () => Object.fromEntries(WorldRing.fadeSides().map((f) => [f.gridCoord, f.sides.join('')]));
+
+  test('a valley fades on every side that faces nothing drawn: out of the nine, or a cell the ring does not hold', async () => {
+    WorldRing.setCentre(TOWN, 'town', { playerId: 'p1', masterResources: [{ type: 'x' }] });
+    await settle(); await settle(); await settle(); await settle();
+    expect(sidesOf()).toEqual({
+      1123: 'NW',   // north of the town: out to the north, and the homestead (1122) to its west
+      1124: 'NE',   // the north-east corner: out both ways
+      1134: 'E',
+      1142: 'NSW',  // south-west: out south and west, and the player's own homestead (1132) to its north
+      1143: 'S',
+      1144: 'ES',
+    });
+  });
+
+  test('a town in the ring keeps its hard edge, and the grid the player is in is never in the list', async () => {
+    WorldRing.setCentre(1134, 'valley1', { playerId: 'p1', masterResources: [{ type: 'x' }] }); // the valley east of the town
+    await settle(); await settle(); await settle(); await settle();
+    const sides = sidesOf();
+    expect(WorldRing.entryFor(TOWN)).toMatchObject({ dr: 0, dc: -1 }); // the town is drawn, to the west
+    expect(sides[TOWN]).toBeUndefined();
+    expect(sides[1134]).toBeUndefined();
+    expect(sides[1123]).toBe('NW');   // north-west of the player: the town is south of it, drawn, so not S
+    expect(sides[1135]).toBe('E');
+  });
+
+  test('a cell the server refused is not drawn: its neighbours fade toward it', async () => {
+    axios.post.mockImplementation((url, body) => (body.gridCoord === 1124
+      ? Promise.reject({ response: { status: 403 } })
+      : Promise.resolve({ data: { grid: grid(body.gridCoord), ownerUsername: null } })));
+    WorldRing.setCentre(TOWN, 'town', { playerId: 'p1', masterResources: [{ type: 'x' }] });
+    await settle(); await settle(); await settle(); await settle(); await settle();
+    const sides = sidesOf();
+    expect(sides[1124]).toBeUndefined();
+    expect(sides[1123]).toBe('NEW');  // now also east, toward the refused cell
+    expect(sides[1134]).toBe('NE');
+  });
+
+  test('no ring, nothing fades', () => {
+    WorldRing.setCentre(1132, 'homestead', { playerId: 'p1', masterResources: [{ type: 'x' }] });
+    expect(WorldRing.fadeSides()).toEqual([]);
+  });
+});

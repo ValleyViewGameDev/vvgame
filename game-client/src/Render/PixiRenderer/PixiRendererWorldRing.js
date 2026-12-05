@@ -20,6 +20,10 @@
  * the view comes near it, a few ms of it a frame (BUILD_MS) and hidden until it is whole; hidden
  * whole while off screen; culled sprite by sprite while on it; and dropped again when the view is far
  * and more than MAX_BUILT are held. All of it is hidden at settlement and frontier zoom.
+ *
+ * Where the drawn world ends it FADES into the board's green (ringFade.js): a band over the outer
+ * edge of each ring grid's side that faces nothing drawn (WorldRing.fadeSides), on top of everything
+ * else of that grid.
  */
 import { useEffect, useRef, useState } from 'react';
 import { Container, Sprite } from 'pixi.js-legacy';
@@ -35,6 +39,7 @@ import { addGrouped } from './liveDisplay';
 import { footprintOf } from '../../Utils/footprint';
 import { npcSize } from '../../Utils/npcFootprint';
 import PixiCamera from './PixiCamera';
+import { buildFade, backdropRgb } from './ringFade';
 
 const BUILD_MARGIN = 20;    // tiles: start building a ring grid when the view comes this near it
 const SHOW_MARGIN = 8;      // tiles: a built grid is shown when the view is this near (tall art reaches past its tile)
@@ -46,6 +51,7 @@ const TILE_MARGIN = 2;
 const RESOURCE_MARGIN = 6;
 const BEHIND = -100000;     // the zIndex of a ring grid's objects in the `objects` layer: behind the live grid ...
 const IN_FRONT = 100000;    // ... or, for a grid to the south, in front of it
+const OVER_ALL = 1e9;       // the zIndex of a ring grid's fade among its own objects: over every one of them
 
 const layerNamed = (app, name) => app?.stage?.children?.find((c) => c.name === 'world')?.children?.find((c) => c.name === name) || null;
 const rectOf = (obj) => {
@@ -95,6 +101,8 @@ export default function PixiRendererWorldRing({ app, TILE_SIZE, masterResources,
     let lastKey = '';
     let lastTrim = 0;
     const farSince = new Map(); // gridCoord -> when the view was first seen far from it
+    let fades = null;           // gridCoord -> 'N,E' (the sides that fade), worked out again whenever the ring changes
+    let green = null;           // the colour behind the canvas, read with them
 
     const layers = () => {
       const world = app.stage?.children?.find((c) => c.name === 'world');
@@ -121,6 +129,7 @@ export default function PixiRendererWorldRing({ app, TILE_SIZE, masterResources,
         extras: [],    // the NPC sprites: this display's own, never handed over
         things: [],    // resObjs and extras with their tile rectangles, for culling
         fields: [],
+        fade: null, fadeKey: '', // the bands where the drawn world ends (ringFade.js), and what they were built for
       };
       d.group.addChild(d.ground, d.stones, d.fx);
       d.objects.sortableChildren = true;
@@ -135,9 +144,24 @@ export default function PixiRendererWorldRing({ app, TILE_SIZE, masterResources,
       const d = displays.current.get(coord);
       if (!d) return;
       d.dead = true;
+      setFade(d, '');
       destroyFields(d.fields);
       for (const c of [d.group, d.objects]) { c.parent?.removeChild(c); c.destroy({ children: true }); } // textures are shared: children only
       displays.current.delete(coord);
+    };
+
+    // The bands over this grid's sides that face nothing drawn. `sides` is 'N,E' or '': built once for
+    // each answer (and tile size and colour), over every other object of the grid
+    const setFade = (d, sides) => {
+      const { TILE_SIZE: T } = live.current;
+      const key = sides ? `${sides}|${T}|${green?.r},${green?.g},${green?.b}` : '';
+      if (d.fadeKey === key) return;
+      if (d.fade) { d.fade.parent?.removeChild(d.fade); d.fade.destroy({ children: true }); d.fade = null; } // the textures are shared: children only
+      d.fadeKey = key;
+      if (!key || d.dead) return;
+      d.fade = buildFade(sides.split(','), T, green, GRID_TILES);
+      d.fade.zIndex = OVER_ALL;
+      d.objects.addChild(d.fade);
     };
 
     // its NPCs, standing where they were: a plain sprite each (no breath, no walk, no shadow)
@@ -267,6 +291,10 @@ export default function PixiRendererWorldRing({ app, TILE_SIZE, masterResources,
         if (!entry || !entry.ready || entry.version !== displays.current.get(coord).version) destroy(coord);
       }
       if (!entries.length) return;
+      if (!fades) {
+        green = backdropRgb(app.view);
+        fades = new Map(WorldRing.fadeSides().map((f) => [f.gridCoord, f.sides.join(',')]));
+      }
 
       const scale = world.scale.x || 1, size = T * scale;
       const left = Math.floor(-world.x / size), top = Math.floor(-world.y / size);
@@ -307,6 +335,7 @@ export default function PixiRendererWorldRing({ app, TILE_SIZE, masterResources,
         const shown = d.group.visible;
         d.group.visible = show; d.objects.visible = show;
         if (!show) continue;
+        setFade(d, fades.get(entry.gridCoord) || '');
         for (const f of d.fields) updateField(f, world, T, now); // the water's shader follows the camera and the clock
         if (!moved && shown) continue;
         // sprite by sprite, in this grid's own tiles
@@ -331,7 +360,7 @@ export default function PixiRendererWorldRing({ app, TILE_SIZE, masterResources,
 
     const onPrerender = () => tick(false);
     app.renderer.on('prerender', onPrerender);
-    const stop = WorldRing.subscribe(() => { lastKey = ''; });
+    const stop = WorldRing.subscribe(() => { lastKey = ''; fades = null; });
     WorldRing.setDisplayHooks({
       // Finish the ring NOW: everything started is completed and its art placed (a crossing that re-seeds
       // holds the board still meanwhile, renderHold.js), then it is placed and culled for the next frame
@@ -341,7 +370,7 @@ export default function PixiRendererWorldRing({ app, TILE_SIZE, masterResources,
         tick(true);
       },
       // Place and cull the ring for the next frame (after a hand-over: the grid given to it is assembled here)
-      place: () => { lastKey = ''; farSince.clear(); tick(false); },
+      place: () => { lastKey = ''; fades = null; farSince.clear(); tick(false); },
       // Make ONE ring grid whole now (the player is stepping into it): true when it is. Its art is waited
       // for (a moment at most: its pages are loaded with its bundle), the rest is built in one go
       finish: async (coord) => {
@@ -365,6 +394,7 @@ export default function PixiRendererWorldRing({ app, TILE_SIZE, masterResources,
         if (!d || !d.complete || !entry || entry.version !== d.version) return null;
         const parts = { tiles: d.tiles, tileBox: d.ground, objects: d.resObjs, fields: d.fields };
         d.group.removeChild(d.ground); // the ground goes whole, its sprites in it
+        setFade(d, '');                // its fade is not part of the grid: the live grid never fades
         d.objects.removeChildren(); d.fx.removeChildren();
         for (const sprite of d.extras) sprite.destroy();
         d.tiles = []; d.resObjs = []; d.extras = []; d.things = []; d.fields = [];

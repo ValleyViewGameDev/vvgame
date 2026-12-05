@@ -98,6 +98,34 @@ walk loop in a pretend world: across a border by a gap, two crossings to a diago
 in). A search over all nine grids that finds no way takes about 55 ms under jest. Not yet watched in a
 live grid.
 
+**2026-12-05: the world fades out at its edge.** Owner: "I'd like the edges of the world to fade out
+around the edges of the 8 grids that surround the current one, so I never see a hard edge at the edge
+of the world. The exception would be towns and homesteads." Beyond the drawn grids there is only the
+board's green (the canvas is clear and the page's background shows through), and the ring stopped
+against it in a straight line.
+- **What fades** (`WorldRing.fadeSides`, tested): a side of a ring grid that faces nothing drawn. That
+  is every side on the outside of the nine, and a side facing a cell the ring does not hold (a
+  homestead's green, a reserved cell, beyond the frontier, a cell the server refused).
+- **What does not:** a town's sides (in the ring or lived in), and the grid the player is in, whatever
+  it is. On a homestead there is no ring, so nothing fades there either.
+- **How** (`Render/PixiRenderer/ringFade.js`): a band of the board's green over the grid's own edge,
+  clear 10 tiles in and solid at the edge (an S-curve), and solid for 6 tiles past the edge over tall
+  art that reaches beyond its tile. It sits over everything else of that grid, so ground, water,
+  resources and NPCs fade together. The colour is read from the page (the nearest painted background
+  behind the canvas), so it is the green that is really there.
+- **Why the lived-in grid never fades:** the band lies over the grid's own tiles. Over a ring grid that
+  costs nothing (nothing there can be tapped). Over the live grid it would lie over ground being played
+  on. So a valley the player is in still meets a homestead's green, or the end of the frontier, in a
+  straight line. Softening that needs a different device (the ground carried on past the edge and faded
+  there); not built.
+- **Known:** stepping into a ring grid makes it the live grid, so the band on its far side goes at that
+  moment and the grids beyond it appear a moment later, as they load. It is 64 tiles from the player;
+  it shows only at the far zoom.
+
+Checked: the rule (`WorldRing.test.js`), where each band lies (`ringFade.test.js`), and the look of the
+gradient in the page's own green over a picture of the board. The bands themselves have not been
+watched in a live ring.
+
 ## How to turn it on
 
 Settings (Profile panel) > **Seamless world: is ON**, on a developer account. It is kept in this
@@ -170,7 +198,9 @@ Also in this pass:
   border can draw under a figure standing beside it.
 - Walking back into the grid just left waits (silently, a moment) until the last crossing is
   confirmed by the server, and fades if its bundle has not been fetched again yet.
-- Diagonal steps off a corner cross by the east or west side.
+- Diagonal steps off a corner cross by the east or west side (a planned route never takes one: it goes
+  round the corner in two steps).
+- The grid the player is in keeps a hard edge against anything not drawn (see the fade, above).
 - On phones the water shader's `mediump` precision may coarsen the pattern after many crossings in
   one direction (the running offset grows by 64 tiles a grid).
 
@@ -197,4 +227,5 @@ Also in this pass:
 | Held frame | `game-client/src/Render/PixiRenderer/renderHold.js` |
 | Pan room | `PixiCamera.setBoundsPad` |
 | The crossing | `PlayerMovement.js` (edge step), `Transit.js` (`seamlessArrival`), `GridManagement.js` (`handOver`; the held-frame re-seed is its fallback) |
+| The fade at the world's edge | `game-client/src/World/WorldRing.js` (`fadeSides`), `Render/PixiRenderer/ringFade.js`, `PixiRendererWorldRing.js` (`setFade`) |
 | A route across grids | `game-client/src/World/worldRoute.js`, `Utils/Pathfinding.js` (`area`), `PlayerMovement.js` (`planWorld`, the crossing step in `loopTick`, `continueAfterCrossing`) |

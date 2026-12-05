@@ -98,6 +98,7 @@ function fetchNext() {
         const status = error?.response?.status;
         entry.failedAt = Date.now();
         entry.refused = status === 403 || status === 404;
+        if (entry.refused) notify(); // it will never be drawn: the sides that face it are edges of the world now (fadeSides)
         if (!entry.refused) console.warn(`⚠️ [WORLD RING] gridCoord ${entry.gridCoord} failed:`, error?.response?.data || error.message);
       })
       .finally(() => { entry.fetching = false; inflight -= 1; fetchNext(); });
@@ -179,6 +180,32 @@ export function entryFor(gridCoord) { return entries.get(Number(gridCoord)) || n
 
 export function getEntries() { return [...entries.values()]; }
 
+const SIDES = { N: [-1, 0], E: [0, 1], S: [1, 0], W: [0, -1] };
+/**
+ * Where the drawn world ends, so it can fade out there instead of stopping in a line (owner 2026-12-05;
+ * Render/PixiRenderer/ringFade.js): [{ gridCoord, sides: ['N', ...] }] for the ring grids.
+ * A side fades when nothing is drawn beyond it: it faces out of the nine, or a cell the ring does not
+ * hold (a homestead's green, a reserved cell, beyond the frontier, a cell the server refused).
+ * Only a VALLEY's side fades. A town keeps its hard edge, and so does the grid the player is in
+ * (the fade is a band laid over the grid's own edge: it must never lie over ground being played on),
+ * which is also why a homestead never fades: there is no ring round one.
+ */
+export function fadeSides() {
+  if (!centre) return [];
+  const drawn = new Set(['0,0']);
+  for (const e of entries.values()) if (!e.refused) drawn.add(`${e.dr},${e.dc}`);
+  const out = [];
+  for (const e of entries.values()) {
+    if (e.refused || worldMapCell(e.gridCoord) !== 'V') continue;
+    const sides = Object.keys(SIDES).filter((side) => {
+      const r = e.dr + SIDES[side][0], c = e.dc + SIDES[side][1];
+      return Math.abs(r) > 1 || Math.abs(c) > 1 || !drawn.has(`${r},${c}`);
+    });
+    if (sides.length) out.push({ gridCoord: e.gridCoord, sides });
+  }
+  return out;
+}
+
 let display = null;
 /** The renderer registers what it can do with the ring's picture: { prepare, place, take } (PixiRendererWorldRing). */
 export function setDisplayHooks(hooks) { display = hooks || null; }
@@ -205,6 +232,6 @@ export function takeDisplay(gridCoord) { try { return display ? display.take(gri
 export function hasRing() { return !!centre; }
 export function subscribe(cb) { listeners.add(cb); return () => listeners.delete(cb); }
 
-const WorldRing = { setCentre, adoptLive, refresh, bundleFor, entryFor, getEntries, hasRing, subscribe, shiftGridCoord, setDisplayHooks, prepareDisplay, placeDisplay, takeDisplay, finishDisplay, GRID_TILES };
+const WorldRing = { setCentre, adoptLive, refresh, bundleFor, entryFor, getEntries, fadeSides, hasRing, subscribe, shiftGridCoord, setDisplayHooks, prepareDisplay, placeDisplay, takeDisplay, finishDisplay, GRID_TILES };
 if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') window.__worldRing = WorldRing;
 export default WorldRing;
