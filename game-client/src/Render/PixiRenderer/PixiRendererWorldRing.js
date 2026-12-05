@@ -281,6 +281,8 @@ export default function PixiRendererWorldRing({ app, TILE_SIZE, masterResources,
 
     // every frame, before it is drawn. `finish`: no time budget for what is being built
     const tick = (finish = false) => {
+      // no ring and nothing drawn for one (every player without the switch): nothing to do, and no layer is made
+      if (!displays.current.size && !WorldRing.hasRing()) return;
       const L = layers();
       if (!L) return;
       const { world } = L;

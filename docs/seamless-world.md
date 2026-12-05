@@ -5,6 +5,12 @@ grid in memory, drawn, and walked into without a break; not on a homestead; from
 Town and Valley grids around it (homestead cells stay the plain green field); behind a debug toggle
 in Settings, developers only. The long-term direction is docs/phase-3-contract.md §3.
 
+**Where it stands (2026-12-05).** The owner has run it on his local build, far zoom included, through
+the crossing fixes, the route across grids and the edge fade: "seems to work fine". It is still
+behind the developer switch, off by default, and no other player can turn it on: the ring is only
+ever built for a developer. What opening it to every player would need is under "Costs and risks to judge it by" (and "What it does not do
+yet"). The passes below are the history.
+
 **Status (2026-12-02, second pass).** The owner ran the first version: "pretty good", but the
 crossing was noticeable, the neighbours' water did not shimmer and panels closed. This pass replaces
 the crossing with a HAND-OVER (below). What has been checked: the ring's data rules (tests), and the
