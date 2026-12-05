@@ -4,7 +4,7 @@ import playersInGridManager from '../../GridState/PlayersInGrid';
 import GlobalGridStateTilesAndResources from '../../GridState/GlobalGridStateTilesAndResources';
 import { getMasterResources } from '../../Utils/TuningManager';
 import { isMultiTileNpc, npcCells, npcCentre } from '../../Utils/npcFootprint';
-import { npcFitsAt } from './npcGround';
+import { npcFitsAt, npcFitter } from './npcGround';
 
 /**
  * Where a MULTI-TILE enemy can be born: the anchor nearest the spawner (its body's middle, within
@@ -24,6 +24,7 @@ const ROOM_RADIUS = 4;
 function sideReach(def, sx, sy, tiles, resources) {
   const one = { ...def, size: 1, sizeX: 1, sizeY: 1 };
   const limit = ROOM_RADIUS + Math.max(Number(def.sizeX) || Number(def.size) || 1, Number(def.sizeY) || Number(def.size) || 1);
+  const fits = npcFitter(one, tiles, resources, null, null);
   const seen = new Set([`${sx},${sy}`]);
   const queue = [[sx, sy]];
   while (queue.length) {
@@ -31,7 +32,7 @@ function sideReach(def, sx, sy, tiles, resources) {
     for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
       const nx = x + dx; const ny = y + dy; const k = `${nx},${ny}`;
       if (seen.has(k) || Math.abs(nx - sx) > limit || Math.abs(ny - sy) > limit) continue;
-      if (!npcFitsAt(one, nx, ny, tiles, resources, null, null)) continue;
+      if (!fits(nx, ny)) continue;
       seen.add(k); queue.push([nx, ny]);
     }
   }

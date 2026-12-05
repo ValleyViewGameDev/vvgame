@@ -3,7 +3,7 @@ import playersInGridManager from '../../GridState/PlayersInGrid';
 import GlobalGridStateTilesAndResources from '../../GridState/GlobalGridStateTilesAndResources';
 import { findPath, findPathToAny } from '../../Utils/Pathfinding';
 import { npcCells, npcReach, anchorsBeside, isMultiTileNpc } from '../../Utils/npcFootprint';
-import { npcFitsAt } from './npcGround';
+import { npcFitsAt, npcFitter } from './npcGround';
 import { calculateDistance } from '../../Utils/worldHelpers';
 import { attachGrazingBehavior } from './NPCGrazeBehavior';
 import { attachQuestBehavior } from './NPCQuestBehavior';
@@ -393,7 +393,8 @@ followPath(x, y, tiles, resources, npcs, { stopShort = false } = {}) {
     // (terrainOpen), never the player's tile, never another NPC's tile
     // (asked about an ANCHOR: every tile of the body there must be open: npcGround.npcFitsAt)
     const me = playersInGridManager.getLocalRecord?.()?.position;
-    const open = (px, py) => npcFitsAt(this, px, py, tiles, resources, npcs, me);
+    // (one table of the grid for the whole search, not a look through every resource for every tile: npcGround.npcFitter)
+    const open = npcFitter(this, tiles, resources, npcs, me);
     // A multi-tile NPC walking up to something ends on any anchor where its body touches it; the
     // eight neighbours findPath would offer are the wrong set (half of them put the body ON the goal)
     const path = big && stopShort ? findPathToAny(here, goal, anchorsBeside(this, goal.x, goal.y), open) : findPath(here, goal, open, { stopShort });

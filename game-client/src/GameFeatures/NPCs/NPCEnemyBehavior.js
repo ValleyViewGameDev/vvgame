@@ -7,6 +7,7 @@ import { createImpactEffect } from '../../VFX/VFX';
 import { isWallBlocking } from '../../Utils/GridManagement';
 import { npcNearestCell, npcReach, npcCentre, anchorsBeside } from '../../Utils/npcFootprint';
 import { npcShotOrigin, pcChest, pcHead } from '../../Render/PixiRenderer/shotPoints';
+import { npcFitter } from './npcGround';
 
 /**
  * Sight vs. a clear swing (Utils/GridManagement.isWallBlocking, one line-of-sight rule for the
@@ -149,6 +150,7 @@ const HOME_SEARCH_LIMIT = 900; // tiles visited (a 30x30 patch)
 function nearestHomeGround(npc, tiles, resources) {
   const start = { x: Math.floor(npc.position.x), y: Math.floor(npc.position.y) };
   if (npc.isHomeGround(start.x, start.y, tiles)) return start;
+  const open = npcFitter(npc, tiles, resources, null, null); // what npc.terrainOpen asks, for the whole flood at once
   const seen = new Set([`${start.x},${start.y}`]);
   const queue = [start];
   while (queue.length && seen.size < HOME_SEARCH_LIMIT) {
@@ -157,7 +159,7 @@ function nearestHomeGround(npc, tiles, resources) {
       const nx = x + dx, ny = y + dy, k = `${nx},${ny}`;
       if ((!dx && !dy) || seen.has(k)) continue;
       seen.add(k);
-      if (!npc.terrainOpen(nx, ny, tiles, resources)) continue;
+      if (!open(nx, ny)) continue;
       if (npc.isHomeGround(nx, ny, tiles)) return { x: nx, y: ny };
       queue.push({ x: nx, y: ny });
     }
