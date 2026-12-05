@@ -903,6 +903,23 @@ function renderMonetization(p) {
   });
   renderGemWallets(p.gem_wallets || { accounts: 0, buckets: [] });
 }
+// Where gems go (analytics_gem_spend, from 2026-12-05): per-day stacked by sink + the top sinks
+const GEM_SINK_COLORS = { 'Bought with gems': '#7aa2f7', 'Speed-ups': '#d8a657', 'Avatar parts': '#e46ba5', Slots: '#8bbf6a' };
+function renderGemSpend(g) {
+  $('gem-spend-title').textContent = `Gems spent: ${(g.total || 0).toLocaleString()} in range`;
+  setNote('gem-spend-note', g.start_day ? `Gem spending is recorded from ${g.start_day}; earlier spending was never logged.` : 'No gem spending recorded yet: it starts with the game-server deploy that logs it.', !g.start_day);
+  const s = g.series || [];
+  chart('gemSpendChart', {
+    type: 'bar',
+    data: { labels: s.map((r) => r.day), datasets: (g.kinds || []).map((k, i) => ({ label: k, data: s.map((r) => r[k] || 0), backgroundColor: GEM_SINK_COLORS[k] || PIE_COLORS[(i + 4) % PIE_COLORS.length], stack: 'gems' })) },
+    options: { ...BASE, scales: { x: { ...AXES.x, stacked: true }, y: { ...AXES.y, stacked: true } },
+      plugins: { ...LEGEND, tooltip: { callbacks: { afterTitle: (items) => `${items.reduce((n, it) => n + (it.parsed.y || 0), 0)} gems` } } } },
+  });
+  document.querySelector('#gemSpendTable tbody').innerHTML = (g.top || []).map((t) => `
+    <tr><td>${esc(t.kind)}</td><td>${esc(t.item || '-')}</td><td class="num">${t.gems.toLocaleString()}</td><td class="num">${t.times}</td><td class="num">${t.players}</td></tr>`).join('')
+    || '<tr><td colspan="5">No gems spent in range.</td></tr>';
+}
+
 function renderGemWallets(w) {
   const b = w.buckets || [];
   $('gem-wallets-title').textContent = `Gem Wallets: ${w.accounts.toLocaleString()} account${w.accounts === 1 ? '' : 's'}`
@@ -1158,8 +1175,9 @@ async function refresh() {
       const carnivals = ev.series.reduce((s, p) => s + p.carnival, 0);
       setStatus(`${from} to ${to} / ${trains} train departures / ${carnivals} carnival departures / ${seasons.seasons.length} finished seasons`);
     } else if (activeTab === 'monetization') {
-      const purchases = await getJSON(`/api/purchases${qs}`);
+      const [purchases, gemSpend] = await Promise.all([getJSON(`/api/purchases${qs}`), getJSON(`/api/gem-spend${qs}`)]);
       renderMonetization(purchases);
+      renderGemSpend(gemSpend);
       const cents = purchases.series.reduce((s, p) => s + p.cents, 0);
       const n = purchases.series.reduce((s, p) => s + p.purchases, 0);
       setStatus(`${from} to ${to} / ${n} purchases / ${dollars(cents)}${devSuffix}`);

@@ -61,6 +61,7 @@ const Settlement = require(path.join(GAME_SERVER, 'models', 'settlement'));
 const Grid = require(path.join(GAME_SERVER, 'models', 'grid'));
 const Purchase = require(path.join(GAME_SERVER, 'models', 'purchase'));
 const EmailSend = require(path.join(GAME_SERVER, 'models', 'emailSend'));
+const GemSpend = require(path.join(GAME_SERVER, 'models', 'gemSpend'));
 const AnalyticsActivity = require(path.join(GAME_SERVER, 'models', 'analyticsActivity'));
 const AnalyticsPurge = require(path.join(GAME_SERVER, 'models', 'analyticsPurge'));
 const AnalyticsPlayer = require(path.join(GAME_SERVER, 'models', 'analyticsPlayer'));
@@ -1341,6 +1342,41 @@ async function settlementEventsForRange({ from, to, start, end, tz }) {
 // breakdown by offer over the range and lifetime totals. The ledger starts with
 // the recording deploy; there is no history to backfill (the old route kept no
 // record of fulfilled offers).
+// ---- Monetization: where gems go (analytics_gem_spend, recorded from 2026-12-05) ----
+// game-server utils/gemSpendLog.js logs every player save that left fewer gems than it loaded,
+// with the request's route and item. Here: gems spent per day by kind of sink, and the top
+// sinks (kind + item) over the range, with how many players.
+const GEM_SINKS = [
+  [/\/action\/(buy-item|buy-skill|gem-craft|shop-buy|farmhand-buy-crop)$/, 'Bought with gems'],
+  [/speedup$/, 'Speed-ups'],
+  [/\/player\/(avatar|avatar-part)$/, 'Avatar parts'],
+  [/\/player\/buy-magic-slot$|slot/i, 'Slots'],
+];
+const gemSinkOf = (route) => { const hit = GEM_SINKS.find(([rx]) => rx.test(route || '')); return hit ? hit[1] : (route ? route.replace(/^\/api/, '') : 'Other'); };
+async function gemSpendForRange({ from, to, start, end, tz }, excludeIds = []) {
+  const rows = await GemSpend.find({ ts: { $gte: start, $lte: end }, ...exActQ(excludeIds) }, { playerId: 1, ts: 1, gems: 1, route: 1, item: 1 }).lean();
+  const first = await GemSpend.findOne({}, { ts: 1 }).sort({ ts: 1 }).lean();
+  const kinds = new Set();
+  const byDay = {};
+  const top = {};
+  for (const r of rows) {
+    const kind = gemSinkOf(r.route);
+    kinds.add(kind);
+    const day = localDay(r.ts, tz);
+    (byDay[day] ||= {})[kind] = (byDay[day][kind] || 0) + r.gems;
+    const key = `${kind}|${r.item || ''}`;
+    const t = (top[key] ||= { kind, item: r.item || null, gems: 0, times: 0, players: new Set() });
+    t.gems += r.gems; t.times += 1; t.players.add(r.playerId);
+  }
+  return {
+    start_day: first ? localDay(first.ts, tz) : null,
+    kinds: [...kinds],
+    series: daysBetween(from, to).map((day) => ({ day, ...(byDay[day] || {}) })),
+    top: Object.values(top).sort((a, b) => b.gems - a.gems).slice(0, 15).map((t) => ({ ...t, players: t.players.size })),
+    total: rows.reduce((s, r) => s + r.gems, 0),
+  };
+}
+
 // ---- Monetization: Gem wallets ----
 // Every current account (standard exclusions), bucketed by the Gems it holds
 // right now: the 'Gem' rows in inventory (the warehouse) plus backpack. A
@@ -1664,6 +1700,10 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/device-activity') {
       const range = rangeFrom(url); const ex = await excludeFor(url);
       return sendJSON(res, 200, { from: range.from, to: range.to, ...(await deviceActivityForRange(range, ex)) });
+    }
+    if (p === '/api/gem-spend') {
+      const range = rangeFrom(url); const ex = await excludeFor(url);
+      return sendJSON(res, 200, { from: range.from, to: range.to, ...(await gemSpendForRange(range, ex)) });
     }
     if (p === '/api/demographics') {
       const range = rangeFrom(url); const ex = await excludeFor(url);

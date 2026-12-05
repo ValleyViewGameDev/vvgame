@@ -191,6 +191,14 @@ rows when deciding which cohorts have real data.
 
 ## Monetization caveats
 
+- **Where gems go (2026-12-05).** `analytics_gem_spend` (`game-server/models/gemSpend.js`) logs every
+  Player save that leaves fewer Gems than the document held when it was loaded, with the request's
+  route and the item it named (`game-server/utils/gemSpendLog.js`: a `post('init')` / `post('save')`
+  hook pair on the Player schema plus an AsyncLocalStorage request context mounted in `server.js`).
+  One choke point covers every gem sink without tagging routes; writes that skip `doc.save()` are
+  not seen (none spend gems today). Monetization's "Gems spent" chart and top-sinks table read it.
+  Forward-only.
+
 - Every offer in `tuning/store.json` is Stripe-paid. Stripe Checkout redirects
   the client back with `?purchase=success&playerId&offerId&session_id`, the
   client calls `POST /api/purchase-store-offer`, and the server retrieves that

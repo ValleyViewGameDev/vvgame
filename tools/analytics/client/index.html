@@ -370,6 +370,15 @@
         <h2 id="gem-wallets-title">Gem Wallets</h2>
         <div class="chart-wrap"><canvas id="gemWalletsChart"></canvas></div>
       </section>
+      <section class="card">
+        <span class="info-dot" tabindex="0" aria-label="Details">i<span class="info-tip">Gems spent per day, stacked by what they bought: Bought with gems (finishing a skill, building, item or craft with gems for what was missing), Speed-ups (crafts, crops, grazing), Avatar parts, Slots. Every player save that leaves fewer gems than it loaded is logged with the action behind it (analytics_gem_spend). Recorded from the 2026-12-05 game-server deploy; earlier spending was never logged. The table lists the biggest sinks in the range.</span></span>
+        <h2 id="gem-spend-title">Gems spent</h2>
+        <p id="gem-spend-note" class="chart-note" hidden></p>
+        <div class="chart-wrap"><canvas id="gemSpendChart"></canvas></div>
+        <div class="table-wrap"><table class="audit-table" id="gemSpendTable"><thead>
+          <tr><th>Kind</th><th>What</th><th>Gems</th><th>Times</th><th>Players</th></tr>
+        </thead><tbody></tbody></table></div>
+      </section>
     </div>
 
     <!-- ================= DEMOGRAPHICS ================= -->

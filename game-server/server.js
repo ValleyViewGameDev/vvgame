@@ -105,6 +105,8 @@ app.use((req, res, next) => { res.set('X-App-Build', APP_BUILD); next(); });
 
 app.use(compression()); // gzip every response (grid bundles are JSON that compresses ~10x)
 app.use(express.json({ limit: '10mb' }));
+// Which request a gem spend belongs to (utils/gemSpendLog.js: the Player save hook reads it)
+app.use(require('./utils/gemSpendLog').requestContext);
 // Player sessions (BL-2): verify the token, and make x-player-id mean the session's player (utils/session.js)
 const { sessionMiddleware, claimGuard, socketPlayerId, ENFORCE: SESSION_ENFORCE } = require('./utils/session');
 app.use(sessionMiddleware);

@@ -431,6 +431,9 @@ playerSchema.add({
 // Enable automatic timestamps
 playerSchema.set('timestamps', true);
 
+// Gem-spend ledger: any save that leaves fewer Gems than the load held is logged (utils/gemSpendLog.js)
+require('../utils/gemSpendLog').attachGemSpendHooks(playerSchema);
+
 const Player = mongoose.model('Player', playerSchema);
 module.exports = Player;
 
