@@ -57,6 +57,17 @@ Found by reading and held by a unit test of the animation module; the crossing i
 been watched in a live grid from here. The crossing's console line now ends with where the step ran,
 e.g. `the step runs (39, 64) to (39, 63)`: the first number must be one tile from the second.
 
+**2026-12-05: "Location change in progress" at every edge.** Not the crossing: the server. A request
+abandoned by its client while it waited in a grid's write queue (every page reload and hot reload
+drops the requests in flight) held that grid's queue for 20 s, one after another
+(`game-server/utils/gridWriteLock.js`). The reloaded page's NPC saves queued behind them and used up
+the browser's six connections, so the crossing's `enter-grid` confirm was never sent and the
+grid-change lock stayed held (and the mailbox templates and the boat never loaded). Reproduced with
+curl (12 abandoned requests: the next one waited over 100 s) and fixed: an abandoned request is
+skipped (0.06 s after the fix). The client's lock (`Utils/LocationChangeManager.js`) also no longer
+stays held for ever: a hold older than 20 s is taken over, and the console says what held it and at
+which step.
+
 ## How to turn it on
 
 Settings (Profile panel) > **Seamless world: is ON**, on a developer account. It is kept in this

@@ -348,10 +348,12 @@ export const changePlayerLocation = async (
     return false;
   }
 
-  if (!locationChangeManager.tryAcquire()) {
+  const lock = locationChangeManager.tryAcquire(`to ${target.type}${target.gridCoord != null ? ` ${target.gridCoord}` : ''}${arrival.seamless ? ', seamless' : ''}`);
+  if (!lock) {
     if (updateStatus) updateStatus('Location change in progress, please wait...');
     return false;
   }
+  const phase = (text) => locationChangeManager.setPhase(lock, text); // what a blocked or taken-over change reports
 
   const playerId = String(currentPlayer._id || currentPlayer.playerId);
   // Someone else's homestead: enter-grid takes a developer there for real and the load shows it
@@ -407,7 +409,7 @@ export const changePlayerLocation = async (
     if (error) console.error('❌ Location change error:', error);
     if (updateStatus && statusMsg != null) updateStatus(statusMsg);
     if (fade) endFade();
-    locationChangeManager.release();
+    locationChangeManager.release(lock);
     return false;
   };
 
@@ -714,7 +716,7 @@ export const changePlayerLocation = async (
     const status = error?.response?.status;
     const statusMsg = status === 403 ? 10020 : 105;
     console.error('❌ [GRID TRANSITION] enter-grid refused after a no-fade crossing; reverting:', error?.response?.data || error.message);
-    locationChangeManager.release();
+    locationChangeManager.release(lock);
     if (updateStatus) updateStatus(statusMsg);
     if (fromGridCoord == null) return;
 
@@ -765,12 +767,15 @@ export const changePlayerLocation = async (
 
       // TEMPORARY (see startFade above): the cached crossing is faster than the fade-to-black
       // (TransitionContext), so wait for black before swapping grids or the overlay never becomes visible.
+      phase('fading out');
       await fadeToBlackDone;
+      phase(seamless ? 'handing the grids over' : 'seeding the prefetched grid');
       let arrived = seamless ? await handOver({ grid, location, ownerUsername: ownerUsername ?? null }) : null;
       if (arrived) {
         // crossed by hand-over: nothing was rebuilt, nothing more to do before the commit below
       } else if (seamless) {
         // the next grid's picture was not whole yet: re-seed behind a held frame (the first prototype's crossing)
+        phase('re-seeding (no hand-over)');
         let crossedBy = null;
         holdRender();
         try {
@@ -808,11 +813,13 @@ export const changePlayerLocation = async (
       }
 
       // Commit without awaiting: target carries the arrival tile, leave the from-grid state.
+      phase('arrived, waiting for the server to confirm (enter-grid)');
+      const commitStarted = performance.now();
       enterGrid(playerId, { ...target, x: arrived.x, y: arrived.y }, leave, currentPlayer.frontierId || fromLocation.f).then(
         () => {
-          locationChangeManager.release();
+          locationChangeManager.release(lock);
           if (seamless && fromGridCoord != null) WorldRing.refresh(fromGridCoord); // its bundle again, now the server has how it was left
-          console.log(`🎉 [GRID TRANSITION] Entered grid ${arrived.toGridId} (${arrived.gtype}) at (${arrived.x}, ${arrived.y}) [prefetched, committed]`);
+          console.log(`🎉 [GRID TRANSITION] Entered grid ${arrived.toGridId} (${arrived.gtype}) at (${arrived.x}, ${arrived.y}) [prefetched, committed in ${Math.round(performance.now() - commitStarted)} ms]`);
         },
         (error) => revert(error, arrived.updatedPlayer)
       );
@@ -824,6 +831,7 @@ export const changePlayerLocation = async (
 
     // The ONE awaited request. Resolve before touching any store so a refused
     // move (403 not-your-homestead, 404) leaves the player exactly where they were.
+    phase('waiting for the server (enter-grid)');
     let bundle;
     try {
       bundle = await enterGrid(playerId, target, leave, currentPlayer.frontierId || fromLocation.f);
@@ -839,6 +847,7 @@ export const changePlayerLocation = async (
 
     if (updateStatus) updateStatus('Entering ...');
 
+    phase('seeding the grid');
     const arrived = await arrive({ grid, location, spawn, ownerUsername });
 
     // Persist the arrival x/y; not awaited (the 30 s tick and unload also cover it)
@@ -847,7 +856,7 @@ export const changePlayerLocation = async (
     // Let PixiJS render a few frames at the new camera position before fading up
     await waitForFrames(3);
     endFade();
-    locationChangeManager.release();
+    locationChangeManager.release(lock);
 
     console.log(`🎉 [GRID TRANSITION] Entered grid ${arrived.toGridId} (${arrived.gtype}) at (${arrived.x}, ${arrived.y})`);
     return true;

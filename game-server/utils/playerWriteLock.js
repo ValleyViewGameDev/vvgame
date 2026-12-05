@@ -15,6 +15,7 @@
  * In-process: it relies on the game server being ONE Node process, like the grid lock.
  */
 const { enqueueByKey } = require('../queue');
+const { watchClosed } = require('./gridWriteLock');
 
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const LOCK_TIMEOUT_MS = 20000;
@@ -30,7 +31,15 @@ function playerWriteLock(req, res, next) {
   const playerId = playerIdOf(req);
   if (!playerId) return next();
 
+  // a request abandoned by its client while it waited is skipped, not run against a dead
+  // connection for LOCK_TIMEOUT_MS (gridWriteLock.js says why)
+  const gone = watchClosed(req, res);
+
   enqueueByKey(KEY_PREFIX + playerId, () => new Promise((release) => {
+    if (gone()) {
+      console.warn(`⏭️ playerWriteLock: ${req.method} ${req.originalUrl} for player ${playerId} was abandoned by its client while it waited; skipped`);
+      return release();
+    }
     let released = false;
     const done = () => {
       if (released) return;
