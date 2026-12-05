@@ -14,6 +14,10 @@
  * reachable tile adjacent to it, which is what "tap the thing you want to reach" means.
  *
  * Returns the steps AFTER the start tile, or [] when start === goal or nothing is reachable.
+ *
+ * The search runs over one grid (0..63) unless it is given an `area`: any rectangle of tiles, for a
+ * route across the grids drawn around the player's (the seamless world, World/worldRoute.js). Tiles
+ * are then in the live grid's numbers and run past 0..63; `passable` answers for all of them.
  */
 
 import { checkDoorAccess } from '../GameFeatures/Doors/Doors.js';
@@ -24,6 +28,21 @@ const MAX_EXPANSIONS = 6000;   // the whole grid is 4,096 tiles; this bounds a h
 const GRID = 64;
 
 function key(x, y) { return y * GRID + x; }
+
+/**
+ * The rectangle a search runs over: { x0, y0, w, h } in tiles (default: the one grid). Optional:
+ * `maxExpansions` (the bound on a hopeless search) and `stepOk(x, y, nx, ny)`, a rule a single step
+ * must also pass (worldRoute: no diagonal step over the corner where four grids meet).
+ */
+const ONE_GRID = { x0: 0, y0: 0, w: GRID, h: GRID };
+const keysOf = (area) => {
+  const { x0, y0, w, h } = area;
+  return {
+    key: (x, y) => (y - y0) * w + (x - x0),
+    inside: (x, y) => x >= x0 && y >= y0 && x < x0 + w && y < y0 + h,
+    tile: (k) => ({ x: (k % w) + x0, y: Math.floor(k / w) + y0 }),
+  };
+};
 
 /** Build a synchronous passability test for the current grid. */
 export function buildPassability({ tiles, resources, npcs, masterResources, currentPlayer }) {
@@ -82,8 +101,13 @@ const SIDE_DETOUR = 6; // `beside`: extra steps worth spending to stand in the N
  *   beside: the player walking up to an NPC, ending in its row (see below)
  * @returns {Array<{x:number,y:number}>}
  */
-export function findPath(start, goal, passable, { stopShort = false, beside = false } = {}) {
+export function findPath(start, goal, passable, { stopShort = false, beside = false, area = ONE_GRID } = {}) {
   if (!start || !goal) return [];
+  const K = keysOf(area);
+  const key = K.key; // (shadows the one-grid key: every key below is in this search's rectangle)
+  const open_ = passable;
+  passable = (x, y) => K.inside(x, y) && open_(x, y); // nothing beyond the rectangle, whatever the caller's test says there
+  const search = (sx_, sy_, gx_, gy_, targets_, passable_) => searchArea(sx_, sy_, gx_, gy_, targets_, passable_, area, K);
   const sx = Math.round(start.x), sy = Math.round(start.y);
   const gx = Math.round(goal.x), gy = Math.round(goal.y);
   if (sx === gx && sy === gy) return [];
@@ -154,15 +178,21 @@ export function findPathToAny(start, goal, targetTiles, passable) {
   const targets = new Set();
   for (const t of targetTiles || []) if (t.x >= 0 && t.y >= 0 && t.x < GRID && t.y < GRID && passable(t.x, t.y)) targets.add(key(t.x, t.y));
   if (!targets.size || targets.has(key(sx, sy))) return [];
-  return search(sx, sy, Math.round(goal.x), Math.round(goal.y), targets, passable) || [];
+  return searchArea(sx, sy, Math.round(goal.x), Math.round(goal.y), targets, passable, ONE_GRID, keysOf(ONE_GRID)) || [];
 }
 
-/** A* from (sx, sy) to the nearest tile in `targets` (keys), heuristic toward (gx, gy); the path, or null. */
-function search(sx, sy, gx, gy, targets, passable) {
+/** A* from (sx, sy) to the nearest tile in `targets` (keys of `area`), heuristic toward (gx, gy); the path, or null. */
+function searchArea(sx, sy, gx, gy, targets, passable, area, K) {
+  const key = K.key;
+  const stepOk = area.stepOk || null;
+  const limit = area.maxExpansions || MAX_EXPANSIONS;
 
-  const gScore = new Map();
-  const cameFrom = new Map();
-  const closed = new Set();
+  // one slot a tile of the rectangle (flat arrays: a search of nine grids visits 36,864 tiles, and
+  // Maps keyed by tile made that a tenth of a second)
+  const size = area.w * area.h;
+  const gScore = new Float64Array(size).fill(Infinity);
+  const cameFrom = new Int32Array(size);
+  const closed = new Uint8Array(size);
   // Binary heap on f; entries [f, g, x, y]
   const open = [];
   const push = (entry) => {
@@ -195,23 +225,23 @@ function search(sx, sy, gx, gy, targets, passable) {
   };
 
   const startKey = key(sx, sy);
-  gScore.set(startKey, 0);
+  gScore[startKey] = 0;
   push([octile(sx, sy, gx, gy), 0, sx, sy]);
   let expansions = 0;
 
-  while (open.length && expansions < MAX_EXPANSIONS) {
+  while (open.length && expansions < limit) {
     const [, g, x, y] = pop();
     const k = key(x, y);
-    if (closed.has(k)) continue;
-    closed.add(k);
+    if (closed[k]) continue;
+    closed[k] = 1;
     expansions++;
 
     if (targets.has(k)) {
       const path = [];
       let cur = k;
       while (cur !== startKey) {
-        path.push({ x: cur % GRID, y: Math.floor(cur / GRID) });
-        cur = cameFrom.get(cur);
+        path.push(K.tile(cur));
+        cur = cameFrom[cur];
       }
       return path.reverse();
     }
@@ -220,13 +250,15 @@ function search(sx, sy, gx, gy, targets, passable) {
       for (let dx = -1; dx <= 1; dx++) {
         if (dx === 0 && dy === 0) continue;
         const nx = x + dx, ny = y + dy;
-        if (!passable(nx, ny)) continue;
+        if (!K.inside(nx, ny)) continue;
         const nk = key(nx, ny);
-        if (closed.has(nk)) continue;
+        if (closed[nk]) continue;
+        if (!passable(nx, ny)) continue;
+        if (stepOk && !stepOk(x, y, nx, ny)) continue;
         const ng = g + (dx !== 0 && dy !== 0 ? SQRT2 : 1);
-        if (ng < (gScore.get(nk) ?? Infinity)) {
-          gScore.set(nk, ng);
-          cameFrom.set(nk, k);
+        if (ng < gScore[nk]) {
+          gScore[nk] = ng;
+          cameFrom[nk] = k;
           push([ng + octile(nx, ny, gx, gy), ng, nx, ny]);
         }
       }

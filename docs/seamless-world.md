@@ -68,6 +68,36 @@ skipped (0.06 s after the fix). The client's lock (`Utils/LocationChangeManager.
 stays held for ever: a hold older than 20 s is taken over, and the console says what held it and at
 which step.
 
+**2026-12-05: one route across the grids.** Owner: "Navigation and routing doesn't work great when I
+click into a grid that's not the one I'm technically on. Ideally we would be able to route-plan across
+the 9 visible grids." A tap into another grid used to walk to the nearest edge tile, step across
+wherever that was, and plan again from there: it stopped at a river whose bridge was three tiles along.
+Now the live grid and the ring grids are one board for the search (`World/worldRoute.js`):
+- Tiles are in the live grid's numbers, so the grid to the west is x = -64..-1: what the renderer's taps
+  already report. `Pathfinding.findPath` takes an `area` (any rectangle of tiles) and a rule a single
+  step must pass; one grid is still the default, and its answers are unchanged.
+- The route is walked by the same loop. A step that leaves 0..63 is a seamless crossing; the rest of the
+  route is held, and `continueAfterCrossing` takes it up again moved into the next grid's numbers. It is
+  not planned again at each border.
+- A step never goes over the corner where four grids meet (a crossing is by one side): the route goes
+  round it in two steps.
+- At a border the walk WAITS, where it stands, while the last crossing is still being confirmed by the
+  server or the next grid's bundle is being fetched again (a route that dips into a grid and back out).
+  Six seconds at most, then the walk ends.
+- A plain walk to a tile of THIS grid that cannot be reached inside it now goes round by a neighbour if
+  there is a way. A walk up to something (an NPC, an enemy, a building) still stays in its grid.
+- A ring grid's NPCs block where they stood when its bundle was fetched; once in the grid they are
+  alive, and a blocked step re-plans once, as it always did.
+- With no ring (the switch off, a homestead, no Horse) or a tap into a cell that is not in the ring (the
+  green of a homestead), the older walk to the edge is used, unchanged.
+- Also fixed on the way: the arrival tile of a seamless crossing was checked against the LIVE grid's
+  NPCs in the next grid's numbers, so a cow standing at the mirror tile closed the border.
+
+Tests: `World/worldRoute.test.js` (the search over several grids) and `playerWalk.test.js` (the real
+walk loop in a pretend world: across a border by a gap, two crossings to a diagonal grid, out and back
+in). A search over all nine grids that finds no way takes about 55 ms under jest. Not yet watched in a
+live grid.
+
 ## How to turn it on
 
 Settings (Profile panel) > **Seamless world: is ON**, on a developer account. It is kept in this
@@ -167,3 +197,4 @@ Also in this pass:
 | Held frame | `game-client/src/Render/PixiRenderer/renderHold.js` |
 | Pan room | `PixiCamera.setBoundsPad` |
 | The crossing | `PlayerMovement.js` (edge step), `Transit.js` (`seamlessArrival`), `GridManagement.js` (`handOver`; the held-frame re-seed is its fallback) |
+| A route across grids | `game-client/src/World/worldRoute.js`, `Utils/Pathfinding.js` (`area`), `PlayerMovement.js` (`planWorld`, the crossing step in `loopTick`, `continueAfterCrossing`) |

@@ -11,6 +11,7 @@ import { isSeamlessWorldOn } from './World/seamlessWorld';
 import locationChangeManager from './Utils/LocationChangeManager';
 import PixiCamera from './Render/PixiRenderer/PixiCamera';
 import { buildPassability, findPath, findPathToAny } from './Utils/Pathfinding';
+import { WORLD_AREA, offGrid, gridOf, crossingOf, rebase, ringNpcs, buildWorldPassability } from './World/worldRoute';
 
 // Render-only animation state for interpolated player positions (used by rendering components)
 const renderPositions = {};
@@ -84,11 +85,18 @@ let pathCrossDelta = null;  // set when the tap was beyond an edge: the final st
 let pathArrive = null;      // called once when the walk completes (not when it is cancelled)
 let pathGoalOpts = {};      // findPath options of the current walk, reused by a re-plan
 let pathUntil = null;       // a walk's own test, asked after each step: true ends it there, as an arrival
-// The seamless world (World/WorldRing): a tap that pointed INTO the next grid. `pathBeyond` is that tile in this
-// grid's own numbers (past 0..63) while the walk heads for the edge; `afterCross` holds it while the crossing
-// runs, and `continueAfterCrossing` walks on to it in the next grid's numbers.
+// The seamless world (World/WorldRing, World/worldRoute.js). A walk is ONE route across the grids drawn
+// around this one: its steps are in this grid's numbers and may run past 0..63. A step that does is a
+// crossing; `afterCross` holds the rest of the route ({ steps, goal, dc, dr, at }) while the crossing runs,
+// and `continueAfterCrossing` takes it up again in the next grid's numbers.
+// When there is no ring to plan over, a tap beyond an edge is the older walk: to the nearest edge tile,
+// then across. `pathBeyond` is where that tap pointed, and `afterCross` then holds only { goal }.
 let pathBeyond = null;
 let afterCross = null;
+let crossWaitSince = 0;          // when a route first had to wait at a border (the last crossing still being confirmed)
+const CROSS_WAIT_MS = 6000;      // ... and how long it waits before the walk is dropped
+const CROSS_POLL_MS = 40;
+const AFTER_CROSS_MAX_MS = 10000; // a route held longer than this was for a crossing that never happened
 
 // The player's FACING (docs/avatar-plan.md D1): 1 = as drawn (turned a little to the viewer's
 // right), -1 = mirrored. Set by every horizontal step here and by an interaction (facing the NPC
@@ -152,6 +160,7 @@ function clearPath() {
   pathArrive = null;
   pathUntil = null;
   pathBeyond = null;
+  crossWaitSince = 0;
 }
 
 /**
@@ -176,10 +185,18 @@ function seamlessNeighbour(currentPlayer, targetX, targetY) {
  * never stopped.
  */
 export function continueAfterCrossing(dc, dr) {
-  const target = afterCross;
+  const held = afterCross;
   afterCross = null;
-  if (!target || hasDirectionPressed()) return;
-  walkTo(target.x - dc * 64, target.y - dr * 64);
+  if (!held || hasDirectionPressed()) return;
+  if (!held.steps) { walkTo(held.goal.x - dc * 64, held.goal.y - dr * 64); return; } // the older walk: plan again from here
+  // The rest of a route: the same tiles, in the numbers of the grid now lived in. Not this crossing's
+  // route (it was refused, and another came since) or too old to mean anything: dropped.
+  if (held.dc !== dc || held.dr !== dr || Date.now() - held.at > AFTER_CROSS_MAX_MS) return;
+  clearPath();
+  pathQueue = rebase(held.steps, dc, dr);
+  pathGoal = held.goal && pathQueue.length ? rebase([held.goal], dc, dr)[0] : null;
+  pathGoalOpts = {};
+  if (pathQueue.length && !loopTimer) loopTick();
 }
 
 /** The walk reached its goal: tell whoever asked for it (after React has the final position). */
@@ -212,7 +229,8 @@ function currentPosition() {
   return playersInGridManager.getPlayerPosition(ctx.currentPlayer.location.g, String(ctx.currentPlayer._id));
 }
 
-function planPath(goal, opts) {
+/** A route inside the live grid. */
+function planLocal(goal, opts) {
   const ctx = movementContext;
   const from = currentPosition();
   if (!ctx || !from) return [];
@@ -226,6 +244,45 @@ function planPath(goal, opts) {
   });
   if (opts?.spots) return findPathToAny(from, goal, opts.spots, passable); // the nearest of a set of tiles
   return findPath(from, goal, passable, opts);
+}
+
+/**
+ * A route across the live grid and the grids drawn around it (World/worldRoute.js), to a tile in this
+ * grid's numbers (past 0..63 for a tile in another grid). The steps, [] when there is no way, or NULL
+ * when there is nothing to plan over: the seamless world is off, there is no ring, the player has no
+ * Horse (a crossing needs one), or the grid the tile is in is not one of the ring's.
+ * A ring grid counts once its ground is known. The grid just walked out of has that at once but its
+ * bundle a moment later: the walk waits at the border for it (loopTick) rather than not being planned.
+ */
+function planWorld(goal) {
+  const ctx = movementContext;
+  const from = currentPosition();
+  if (!ctx || !from || !isSeamlessWorldOn() || !WorldRing.hasRing()) return null;
+  if (!ctx.currentPlayer.skills?.some((item) => item.type === 'Horse' && item.quantity > 0)) return null;
+  const grids = WorldRing.getEntries()
+    .filter((e) => e.ready && (e.dc || e.dr) && Math.abs(e.dc) <= 1 && Math.abs(e.dr) <= 1 && !e.refused && (e.bundle || !e.failedAt))
+    .map((e) => ({ dc: e.dc, dr: e.dr, tiles: e.tiles, resources: e.resources, npcs: ringNpcs(e.npcs, ctx.masterResources) }));
+  const dc = gridOf(goal.x), dr = gridOf(goal.y);
+  if (!grids.length || ((dc || dr) && !grids.some((g) => g.dc === dc && g.dr === dr))) return null;
+  grids.push({
+    dc: 0, dr: 0,
+    tiles: GlobalGridStateTilesAndResources.getTiles(),
+    resources: GlobalGridStateTilesAndResources.getResources(),
+    npcs: NPCsInGridManager.getNPCsInGrid(ctx.currentPlayer.location.g),
+  });
+  const passable = buildWorldPassability(grids, { masterResources: ctx.masterResources, currentPlayer: ctx.currentPlayer });
+  return findPath(from, goal, passable, { area: WORLD_AREA });
+}
+
+/**
+ * The route a walk takes: inside this grid when there is one; otherwise, for a plain walk to a tile,
+ * round by the grids drawn beside it (a river here whose bridge is in the next grid). A walk UP TO
+ * something (an NPC, an enemy, a building: `noWorld`) stays in its grid.
+ */
+function planPath(goal, opts) {
+  const local = offGrid(goal) ? [] : planLocal(goal, opts);
+  if (local.length || opts?.noWorld || opts?.stopShort || opts?.beside || opts?.spots) return local;
+  return planWorld(goal) || [];
 }
 
 /**
@@ -253,10 +310,25 @@ export function walkTo(col, row, { stopShort = false, beside = false, onArrive =
   clearPath();
   afterCross = null;
 
-  // A tap beyond an edge: walk to the nearest edge tile, then step across in the direction
+  const noWorld = !!(stopShort || beside || spots || onArrive || until); // a walk up to something stays in its grid
+  const beyond = (col < 0 || col > 63 || row < 0 || row > 63) ? { x: col, y: row } : null; // where the tap really pointed
+
+  // A tap into a grid drawn beside this one (the seamless world): one route, across the borders
+  // wherever the way is. Each step off an edge is a crossing; the rest of the route follows it over.
+  if (beyond && !noWorld) {
+    const route = planWorld(beyond);
+    if (route) {
+      pathQueue = route;
+      pathGoal = route.length ? beyond : null;
+      pathGoalOpts = {};
+      if (route.length && !loopTimer) loopTick();
+      return route.length;
+    }
+  }
+
+  // Otherwise a tap beyond an edge: walk to the nearest edge tile, then step across in the direction
   // of the larger overshoot (the transit rules decide whether the crossing happens)
   let cross = null;
-  const beyond = (col < 0 || col > 63 || row < 0 || row > 63) ? { x: col, y: row } : null; // where the tap really pointed
   if (col < 0 || col > 63 || row < 0 || row > 63) {
     const dx = col < 0 ? col : col > 63 ? col - 63 : 0;
     const dy = row < 0 ? row : row > 63 ? row - 63 : 0;
@@ -266,10 +338,10 @@ export function walkTo(col, row, { stopShort = false, beside = false, onArrive =
   }
 
   const goal = { x: col, y: row };
-  const path = planPath(goal, { stopShort, beside, spots });
+  const path = planPath(goal, { stopShort, beside, spots, noWorld });
   pathQueue = path;
   pathGoal = path.length ? goal : null;
-  pathGoalOpts = { stopShort, beside, spots };
+  pathGoalOpts = { stopShort, beside, spots, noWorld };
   pathCrossDelta = cross;
   pathBeyond = cross ? beyond : null;
   pathArrive = onArrive;
@@ -289,7 +361,7 @@ export function walkTo(col, row, { stopShort = false, beside = false, onArrive =
     // Already on the edge tile: cross right away
     if (!moveInFlight) {
       moveInFlight = true;
-      afterCross = pathBeyond; pathBeyond = null;
+      afterCross = pathBeyond ? { goal: pathBeyond } : null; pathBeyond = null;
       processMovement(movementContext, cross)
         .catch((err) => console.error('Error crossing the edge:', err))
         .finally(() => { moveInFlight = false; });
@@ -333,6 +405,26 @@ function loopTick() {
       forced = nextPathDelta();
       if (!forced) { clearPath(); loopTimer = setTimeout(loopTick, LOOP_POLL_MS); return; }
     }
+    if (forced && offGrid(pathQueue[0])) {
+      // The route's next step leaves this grid: a seamless crossing. It waits, where it stands, while the
+      // last crossing is still being confirmed or the next grid's bundle is being fetched again (a route
+      // that dips into a grid and back out); the rest of the route is held for continueAfterCrossing.
+      const step = pathQueue[0];
+      if (locationChangeManager.isInProgress() || !seamlessNeighbour(movementContext.currentPlayer, step.x, step.y)) {
+        if (!crossWaitSince) crossWaitSince = now;
+        if (now - crossWaitSince > CROSS_WAIT_MS) clearPath(); // it never came: the walk ends here
+        loopTimer = setTimeout(loopTick, CROSS_POLL_MS);
+        return;
+      }
+      afterCross = { steps: pathQueue.slice(1), goal: pathGoal, ...crossingOf(step), at: now };
+      clearPath();
+      lastMovementTime = now;
+      moveInFlight = true;
+      processMovement(movementContext, forced)
+        .catch((err) => console.error('Error crossing the edge:', err))
+        .finally(() => { moveInFlight = false; });
+      return; // no next tick: continueAfterCrossing starts the loop again in the next grid
+    }
     lastMovementTime = now;
     moveInFlight = true;
     if (keyboard) keyStepsThisPress += 1;
@@ -348,7 +440,7 @@ function loopTick() {
             const cross = pathCrossDelta;
             pathCrossDelta = null;
             pathQueue = [];
-            afterCross = pathBeyond; pathBeyond = null; // the walk carries on in the next grid, if the crossing is seamless
+            afterCross = pathBeyond ? { goal: pathBeyond } : null; pathBeyond = null; // the walk carries on in the next grid, if the crossing is seamless
             moveInFlight = true;
             processMovement(movementContext, cross)
               .catch((err) => console.error('Error crossing the edge:', err))
@@ -666,7 +758,9 @@ async function isValidMove(targetX, targetY, masterResources,
       const clamp = (v) => Math.max(0, Math.min(63, v));
       const ax = targetX < 0 ? 63 : targetX > 63 ? 0 : clamp(targetX);
       const ay = targetX < 0 || targetX > 63 ? clamp(targetY) : (targetY < 0 ? 63 : 0);
-      const open = await isTileValidForPlayer(ax, ay, next.tiles, next.resources, masterResources, currentPlayer, updateStatus, strings, TILE_SIZE);
+      // (asked of the NEXT grid's NPCs, where they stood: the live grid's were asked, in that grid's numbers,
+      // so a cow standing at the mirror tile in this grid closed the border)
+      const open = await isTileValidForPlayer(ax, ay, next.tiles, next.resources, masterResources, currentPlayer, updateStatus, strings, TILE_SIZE, ringNpcs(next.npcs, masterResources));
       if (!open) return false;
       seamlessArrival = { x: ax, y: ay };
     }
@@ -773,7 +867,8 @@ export function revealTileBesidePanels(x, y, size = 1) {
   return PixiCamera.revealPointIn((x + centerOffset + 0.5) * tile, (y - centerOffset + 0.5) * tile, region);
 }
 
-export async function isTileValidForPlayer(x, y, tiles, resources, masterResources, currentPlayer = null, updateStatus = null, strings = null, TILE_SIZE = null) {
+// `npcs`: the NPCs to ask about instead of the live grid's (a tile of another grid: the seamless arrival)
+export async function isTileValidForPlayer(x, y, tiles, resources, masterResources, currentPlayer = null, updateStatus = null, strings = null, TILE_SIZE = null, npcs = null) {
   x = Math.floor(x);
   y = Math.floor(y);
   // Check if tile is out of bounds
@@ -830,8 +925,8 @@ export async function isTileValidForPlayer(x, y, tiles, resources, masterResourc
   }
 
   // **Step 3: Check if there's an impassable NPC in this tile**
-  if (currentPlayer?.location?.g) {
-    const npcsInGrid = NPCsInGridManager.getNPCsInGrid(currentPlayer.location.g);
+  if (npcs || currentPlayer?.location?.g) {
+    const npcsInGrid = npcs || NPCsInGridManager.getNPCsInGrid(currentPlayer.location.g);
     if (npcsInGrid) {
       // any tile of an NPC's body blocks (a 2 x 2 Phoenix blocks four: Utils/npcFootprint.js); spawners are passable (BL-19)
       const npcInTile = npcOnTile(npcsInGrid, x, y);
