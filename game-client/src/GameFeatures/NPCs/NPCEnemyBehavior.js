@@ -21,14 +21,38 @@ function canHitTarget(npc, targetPosition) {
     return !isWallBlocking(npcNearestCell(npc, targetPosition), targetPosition, { trees: true });
 }
 
-const updateThisNPC = async function(gridId) {
-  await NPCsInGridManager.updateNPC(gridId, this.id, {
-    state: this.state,
-    position: this.position,
-    homeX: this.homeX,
-    homeY: this.homeY,
-  });
-};
+/**
+ * What an enemy writes to the server (owner 2026-12-05, after a jammed write queue showed how many
+ * of these there were). Its state (roam / pursue / attack / idle) is NOT saved: it is worked out
+ * again on the next tick and on every grid entry (a stored `pursue` or `attack` has no target and
+ * settles into roam), and an enemy that could see the player but not reach them used to save three
+ * times every four ticks, for as long as the player stood there. Steps go through the batched
+ * position route (AllNPCsShared.moveOneTile), hp and death through the combat routes. What is left
+ * for /save-single-npc is the HOME, and only when it really moved.
+ */
+function saveHome(npc, gridId) {
+  const key = `${npc.homeX},${npc.homeY}`;
+  if (npc.savedHome === key) return;
+  npc.savedHome = key;
+  // not awaited: the tick does not wait on the server (updateNPC reports its own failures)
+  Promise.resolve(NPCsInGridManager.updateNPC(gridId, npc.id, { homeX: npc.homeX, homeY: npc.homeY })).catch(() => {});
+}
+
+/**
+ * "No route" is remembered, so a hopeless search is not run again on every tick: a failed A* walks
+ * every tile the enemy can reach, and asks about each one against the grid's whole resource list.
+ * The verdict stands while the enemy, the player, the number of NPCs (a death opens a corridor) and
+ * the resource list are as they were, and for NO_ROUTE_RETRY_MS at most (another NPC stepping out of
+ * the way changes none of those).
+ */
+const NO_ROUTE_RETRY_MS = 2000;
+function routeKey(npc, target, npcs, resources) {
+  return `${Math.floor(npc.position.x)},${Math.floor(npc.position.y)}>${Math.floor(target.position.x)},${Math.floor(target.position.y)}|${npcs.length}|${resources?.length || 0}`;
+}
+function knownNoRoute(npc, key, resources) {
+  const memo = npc.noRoute;
+  return !!memo && memo.key === key && memo.resources === resources && Date.now() < memo.until;
+}
 
 /**
  * Track 3b (docs/audits/combat-and-npc-review-2026-10-07.md): an Enemy roams inside a LEASH
@@ -162,8 +186,9 @@ async function giveUpAndReanchor(npc, gridId) {
   npc.pursueTimerStart = null;
   npc.targetPC = null;
   npc.path = null;
+  npc.noRoute = null;
   anchorHere(npc);
-  await updateThisNPC.call(npc, gridId);
+  saveHome(npc, gridId);
 }
 
 async function handleEnemyBehavior(gridId, TILE_SIZE) {
@@ -174,16 +199,16 @@ async function handleEnemyBehavior(gridId, TILE_SIZE) {
   // Single-PC store: the only PC on the grid is the local player (if present)
   const localPC = Object.values(playersInGridManager.getPlayersInGrid(gridId) || {})[0] || null;
 
-  // First tick on this grid: the tile it stands on is its home (persisted with the state)
-  const firstHome = !hasHome(this);
-  if (firstHome) anchorHere(this);
-  else if (!this.leash) this.leash = { home: { x: this.homeX, y: this.homeY }, radius: enemyLeashRadius(this) };
-
-  // Force initial state to roam if not set
-  if (!this.state || this.state === 'idle' || firstHome) {
-    if (!this.state || this.state === 'idle') this.state = 'roam';
-    await updateThisNPC.call(this, gridId);
+  // First tick on this grid: the tile it stands on is its home (saved); a home it came with is the saved one
+  if (!hasHome(this)) { anchorHere(this); saveHome(this, gridId); }
+  else {
+    if (!this.leash) this.leash = { home: { x: this.homeX, y: this.homeY }, radius: enemyLeashRadius(this) };
+    if (this.savedHome === undefined) this.savedHome = `${this.homeX},${this.homeY}`;
   }
+
+  // No state, or `idle` (how a pursuit with no route ends, below): start again from roam. With the
+  // player still in sight that is straight back to pursue, a few lines down.
+  if (!this.state || this.state === 'idle') this.state = 'roam';
  
   if (this.leaping) return; // mid-leap (wind-up or flight): the leap's own timers finish it
 
@@ -195,11 +220,10 @@ async function handleEnemyBehavior(gridId, TILE_SIZE) {
 
   // If we see the PC and we're not already pursuing/attacking, immediately react
   if (pcVisibleInRange && this.state === 'roam') {
-    console.log(`⚡ NPC ${this.id} spotted PC ${localPC.username}! Entering pursue state.`);
+    if (!this.noRoute) console.log(`⚡ NPC ${this.id} spotted PC ${localPC.username}! Entering pursue state.`);
     this.targetPC = localPC;
     this.state = 'pursue';
     this.pursueTimerStart = null;
-    await updateThisNPC.call(this, gridId);
     return; // Skip the rest of the state processing
   }
  
@@ -212,7 +236,6 @@ async function handleEnemyBehavior(gridId, TILE_SIZE) {
         // After idle, always go to roam (never back to idle)
         this.state = 'roam';
         this.targetPC = null;
-        await updateThisNPC.call(this, gridId);
       });
       break;
     }
@@ -236,7 +259,7 @@ async function handleEnemyBehavior(gridId, TILE_SIZE) {
         // Verify a clear swing before switching to attack
         if (canHitTarget(this, this.targetPC.position)) {
           this.state = 'attack';
-          await updateThisNPC.call(this, gridId);
+          this.noRoute = null;
           performAttack.call(this, gridId, TILE_SIZE); // no dead tick between arriving and swinging
           break;
         }
@@ -263,7 +286,7 @@ async function handleEnemyBehavior(gridId, TILE_SIZE) {
         if (distanceToPlayer <= this.attackrange) {
           if (canHitTarget(this, this.targetPC.position)) {
             this.state = 'attack';
-            await updateThisNPC.call(this, gridId);
+            this.noRoute = null;
             performAttack.call(this, gridId, TILE_SIZE);
             return;
           }
@@ -272,24 +295,29 @@ async function handleEnemyBehavior(gridId, TILE_SIZE) {
         // Far off and in the clear: the Ogre leaps to the player instead of walking
         if (tryLeap(this, gridId, tiles, resources, npcs)) return;
 
+        // The pursuit ends in `idle` when there is no way to the player; the next tick starts again
+        // from roam (top of this function). Nothing is saved: none of this outlives the page.
+        const noRoute = () => { this.state = 'idle'; this.stuckCounter = 0; this.path = null; };
+        const key = routeKey(this, this.targetPC, npcs, resources);
+        if (knownNoRoute(this, key, resources)) { noRoute(); return; }
+
         const before = { x: Math.floor(this.position.x), y: Math.floor(this.position.y) };
         const result = this.followPath(
           Math.floor(this.targetPC.position.x), Math.floor(this.targetPC.position.y),
           tiles, resources, npcs, { stopShort: true }
         );
         const moved = Math.floor(this.position.x) !== before.x || Math.floor(this.position.y) !== before.y;
-        if (moved) { this.stuckCounter = 0; return; }
+        if (moved) { this.stuckCounter = 0; this.noRoute = null; return; }
         if (result === 'arrived') return; // beside the player, waiting on a clear swing
 
-        // No route this tick (or none at all): after a few tries, wander to get unstuck
+        // No route this tick (or none at all): after a few tries, give this pair of tiles up for a
+        // while. A verdict that ran out and still holds on the first try is taken at once.
         if (!this.stuckCounter) this.stuckCounter = 0;
         this.stuckCounter++;
-        if (result === 'blocked' || this.stuckCounter >= 3) {
-          console.log(`NPC ${this.id} has no route to ${this.targetPC?.username}. Using idle to unstick.`);
-          this.state = 'idle';
-          this.stuckCounter = 0;
-          this.path = null;
-          await updateThisNPC.call(this, gridId);
+        if (result === 'blocked' || this.stuckCounter >= 3 || this.noRoute?.key === key) {
+          if (!this.noRoute) console.log(`NPC ${this.id} has no route to ${this.targetPC?.username}.`);
+          this.noRoute = { key, resources, until: Date.now() + NO_ROUTE_RETRY_MS };
+          noRoute();
         }
       };
 
@@ -308,14 +336,12 @@ async function handleEnemyBehavior(gridId, TILE_SIZE) {
       if (distanceToTarget > this.attackrange) {
         //console.log(`PC ${this.targetPC.username} moved out of attack range. Returning to 'pursue' state.`);
         this.state = 'pursue';
-        await updateThisNPC.call(this, gridId); // Save after transition
         break;
       }
       
       // Check for a clear swing (walls, doors, trees) before attacking
       if (!canHitTarget(this, this.targetPC.position)) {
         this.state = 'pursue';
-        await updateThisNPC.call(this, gridId);
         break;
       }
  
@@ -327,15 +353,15 @@ async function handleEnemyBehavior(gridId, TILE_SIZE) {
       this.pursueTimerStart = null;
       const here = { x: Math.floor(this.position.x), y: Math.floor(this.position.y) };
       if (Math.max(Math.abs(here.x - this.leash.home.x), Math.abs(here.y - this.leash.home.y)) > this.leash.radius) {
-        anchorHere(this); // drifted out (an unstick wander): this is home now
-        await updateThisNPC.call(this, gridId);
+        anchorHere(this); // drifted out: this is home now (saved only if it is a different tile)
+        saveHome(this, gridId);
       }
       // Off its own ground (it gave up a chase on a road, or a home saved before BL-4): walk
       // home first. A home that is itself off its ground is re-picked; no route, roam as before.
       if (!this.isHomeGround(here.x, here.y, tiles)) {
         if (!this.isHomeGround(this.leash.home.x, this.leash.home.y, tiles)) {
           anchorHere(this);
-          await updateThisNPC.call(this, gridId);
+          saveHome(this, gridId);
         }
         if (this.isHomeGround(this.leash.home.x, this.leash.home.y, tiles)
           && this.followPath(this.leash.home.x, this.leash.home.y, tiles, resources, npcs) === 'moving') break;

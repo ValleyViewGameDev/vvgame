@@ -41,7 +41,7 @@ Frontier (1 doc)                       timers for taxes/seasons/elections/train/
 | Thing | Decided by | Persisted by | Synced to other players by |
 |---|---|---|---|
 | Player movement | client (`PlayerMovement.js`) | `POST /batch-update-pc-positions` every 5 s | socket `update-NPCsInGrid-PCs` on every step |
-| NPC AI | the "controller" client for the grid (first socket in the room) | `POST /save-single-npc` per state change, positions batched every 10 s | socket `update-NPCsInGrid-NPCs` + `npc-moved` per step |
+| NPC AI | the "controller" client for the grid (first socket in the room) | `POST /save-single-npc` per state change (an Enemy: only when its home moves, never its roam / pursue / attack state), positions batched every 10 s | socket `update-NPCsInGrid-NPCs` + `npc-moved` per step |
 | Resources (harvest/plant/build) | client | `PATCH /update-grid/:gridId` (trusted, 202 before write) | socket `update-resource` |
 | Tiles (terraform) | client | `PATCH /update-tile/:gridId` | socket `update-tile` |
 | Inventory / XP / skills / quests / messages | client | `/update-inventory-delta`, `/addXP`, `/update-profile` (all trusted) | n/a |
