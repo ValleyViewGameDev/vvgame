@@ -70,7 +70,7 @@ const ProfilePanel = ({ onClose, currentPlayer, setCurrentPlayer, handleLogout, 
   const [isSaving, setIsSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
-  const [seamlessWorld, setSeamlessWorld] = useState(isSeamlessWorldOn()); // developer prototype switch (World/seamlessWorld.js)
+  const [seamlessWorld, setSeamlessWorld] = useState(isSeamlessWorldOn()); // "Render large world" (World/seamlessWorld.js: this device only)
   // Local settings to track changes independently
   const [localSettings, setLocalSettings] = useState({
     isStateMachineEnabled: false,
@@ -455,18 +455,17 @@ const ProfilePanel = ({ onClose, currentPlayer, setCurrentPlayer, handleLogout, 
           </div>
         )}
 
-        {/* Developer prototype: the grids around the current one are drawn and walked into without a fade
-            (World/WorldRing, docs/seamless-world.md). Kept on this device only, never on the player. */}
-        {isDeveloper && (
-          <div className="shared-buttons">
-            <button
-              className={`btn-basic ${seamlessWorld ? 'btn-success' : 'btn-neutral'}`}
-              onClick={() => { setSeamlessWorldOn(!seamlessWorld); setSeamlessWorld(!seamlessWorld); }}
-            >
-              Seamless world: {seamlessWorld ? 'is ON' : 'is OFF'}
-            </button>
-          </div>
-        )}
+        {/* "Render large world": the grids around the current one are drawn and walked into without a fade
+            (World/WorldRing, docs/seamless-world.md). On unless turned off here; kept on this device only,
+            never on the player. */}
+        <div className="shared-buttons">
+          <button
+            className={`btn-basic ${seamlessWorld ? 'btn-success' : 'btn-neutral'}`}
+            onClick={() => { setSeamlessWorldOn(!seamlessWorld); setSeamlessWorld(!seamlessWorld); }}
+          >
+            {strings[4150]}: {seamlessWorld ? 'is ON' : 'is OFF'}
+          </button>
+        </div>
 
         <div className="shared-buttons">
           <button

@@ -61,7 +61,7 @@ const rectOf = (obj) => {
   return { obj, x0: res.x, x1: res.x + w - 1, y0: res.y - h + 1, y1: res.y };
 };
 
-export default function PixiRendererWorldRing({ app, TILE_SIZE, masterResources, isDeveloper, zoomedOut, gridId, playerId, frontierId, loaders }) {
+export default function PixiRendererWorldRing({ app, TILE_SIZE, masterResources, zoomedOut, gridId, playerId, frontierId, loaders }) {
   const [switchOn, setSwitchOn] = useState(isSeamlessWorldOn());
   const displays = useRef(new Map()); // gridCoord -> display (see `open`)
   const live = useRef({});
@@ -78,14 +78,14 @@ export default function PixiRendererWorldRing({ app, TILE_SIZE, masterResources,
   const hereCoord = here?.gridCoord ?? null, hereType = here?.gridType ?? null;
   const metaMatches = !!here;
   useEffect(() => {
-    if (!switchOn || !isDeveloper) { WorldRing.setCentre(null, null, { playerId, frontierId, masterResources }); return; }
+    if (!switchOn) { WorldRing.setCentre(null, null, { playerId, frontierId, masterResources }); return; }
     // Mid grid-change the stores already describe the next grid while React still holds the last one's id
     // (or the other way round). That is not "no grid": leave the ring as it is. Dropping it here emptied
     // the whole ring at every re-seeded crossing, and every neighbour blinked out while it was fetched
     // and drawn again (owner 2026-12-02)
     if (!metaMatches) return;
     WorldRing.setCentre(hereCoord, hereType, { playerId, frontierId, masterResources });
-  }, [switchOn, isDeveloper, metaMatches, hereCoord, hereType, playerId, frontierId, masterResources]);
+  }, [switchOn, metaMatches, hereCoord, hereType, playerId, frontierId, masterResources]);
 
   // while the ring is up, looking around (wheel, drag) may leave the live grid for its neighbours
   useEffect(() => {

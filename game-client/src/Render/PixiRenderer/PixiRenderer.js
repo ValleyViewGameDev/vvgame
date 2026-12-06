@@ -2526,12 +2526,11 @@ const PixiRenderer = ({
         gridOffset={{ x: gridOffsetX, y: gridOffsetY }}
         getNPCRenderPosition={getNPCRenderPosition}
       />}
-      {/* The grids around this one, drawn so the world reads as continuous (developer prototype: PixiRendererWorldRing) */}
+      {/* The grids around this one, drawn so the world reads as continuous (PixiRendererWorldRing; Settings > "Render large world") */}
       {!scene && <PixiRendererWorldRing
         app={appRef.current}
         TILE_SIZE={TILE_SIZE}
         masterResources={masterResources}
-        isDeveloper={isDeveloper}
         zoomedOut={isSettlementZoom || isFrontierZoom}
         gridId={gridId}
         playerId={currentPlayer?._id || currentPlayer?.playerId || null}

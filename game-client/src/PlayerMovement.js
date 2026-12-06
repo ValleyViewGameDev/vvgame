@@ -748,7 +748,7 @@ async function isValidMove(targetX, targetY, masterResources,
       return false;
     }
 
-    // Continuous world (developer prototype, World/WorldRing): the next grid is drawn beside this one,
+    // Continuous world (World/WorldRing; Settings > "Render large world"): the next grid is drawn beside this one,
     // so the step lands on the tile it points at there, if that tile can be walked on, and nothing fades
     let seamlessArrival = null;
     const seamless = seamlessNeighbour(currentPlayer, targetX, targetY);

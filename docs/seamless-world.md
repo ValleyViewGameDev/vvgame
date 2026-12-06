@@ -1,15 +1,23 @@
-# Seamless world: the prototype
+# Seamless world
+
+**Live for every player since 2026-12-06** (owner, after running it on his local build and on a
+phone: "Ship the feature for everyone, on by default, and keep the Settings toggle for everyone").
+It is ON unless a player turns it off in Settings, where it is called **"Render large world"**
+(string 4150, ten languages). The switch is kept on the device (`World/seamlessWorld.js`:
+localStorage `vv:seamlessWorld`, `'0'` = off), never on the player, so a phone can have it off
+while a desktop has it on. Nothing else gates it: the developer check is gone. The code name stays
+"seamless world". The known cost of having it on for everyone is the grid copies it creates
+("Costs and risks to judge it by"; the cleanup is backlog BL-33). What follows is how it was built,
+as a developer prototype.
 
 Owner, 2026-12-02: "prototype continuous rendering of the world": the 8 grids around the player's
 grid in memory, drawn, and walked into without a break; not on a homestead; from a Town, only the
 Town and Valley grids around it (homestead cells stay the plain green field); behind a debug toggle
 in Settings, developers only. The long-term direction is docs/phase-3-contract.md §3.
 
-**Where it stands (2026-12-05).** The owner has run it on his local build, far zoom included, through
-the crossing fixes, the route across grids and the edge fade: "seems to work fine". It is still
-behind the developer switch, off by default, and no other player can turn it on: the ring is only
-ever built for a developer. What opening it to every player would need is under "Costs and risks to judge it by" (and "What it does not do
-yet"). The passes below are the history.
+**2026-12-05.** The owner ran it on his local build, far zoom included, through the crossing fixes,
+the route across grids and the edge fade: "seems to work fine". It was pushed that day, still
+behind the developer switch. The passes below are the history.
 
 **Status (2026-12-02, second pass).** The owner ran the first version: "pretty good", but the
 crossing was noticeable, the neighbours' water did not shimmer and panels closed. This pass replaces
@@ -213,9 +221,12 @@ Also in this pass:
 ## Costs and risks to judge it by
 
 - **It creates grid copies.** `grid-prefetch` creates the player's copy of a cell on first use, so
-  standing in a grid creates up to 8 copies around it (a copy is ~70 KB in the database). Fine for a
-  developer's account; for everyone it wants a read-only "peek" that draws from the template until
-  the cell is really entered.
+  standing in a grid creates up to 8 copies around it (a copy is ~70 KB in the database). A player
+  ends up owning a border of never-entered copies around wherever they have been: roughly 1.5x to
+  3x the copies they would have had (9x for one grid entered and left). Accepted when it went live
+  for everyone (2026-12-06); the remedy chosen is a cleanup of never-entered copies, backlog BL-33.
+  The other remedy, a read-only "peek" that draws from the template until the cell is really
+  entered, needs grid creation made repeatable first (wild crops are placed at random).
 - **Memory and frame time.** A built ring grid is ~4,100 ground sprites and up to ~2,800 resource
   sprites, and their atlas pages stay on the GPU. Near a corner three are built. If this direction
   holds, the ground should be baked to a few textures per grid and the resources windowed.

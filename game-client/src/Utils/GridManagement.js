@@ -369,7 +369,7 @@ export const changePlayerLocation = async (
 
   // §4.3: a cached neighbour bundle makes this a no-fade crossing. Any grid
   // change drops the cache (it is keyed to the grid we are leaving).
-  // Continuous world (developer prototype, World/WorldRing): the grid walked into is already loaded and
+  // Continuous world (World/WorldRing; Settings > "Render large world"): the grid walked into is already loaded and
   // drawn beside this one. Its bundle is used like a prefetched one, and NOTHING fades: the board holds
   // its last frame while the grids swap (renderHold.js) and the player's step carries on.
   const ringBundle = (target.type === 'coord' && arrival.seamless && isSeamlessWorldOn()) ? WorldRing.bundleFor(target.gridCoord) : null;
