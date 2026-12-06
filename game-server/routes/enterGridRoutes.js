@@ -127,7 +127,7 @@ router.post('/grid-prefetch', async (req, res) => {
     const { player, frontier } = await loadPlayerAndFrontier(playerId, req.body.frontierId);
     if (!player) return fail(res, 404, 'no-player');
     if (!frontier) return fail(res, 404, 'no-frontier');
-    const r = await resolveCellGrid(player, frontier, Number(gridCoord));
+    const r = await resolveCellGrid(player, frontier, Number(gridCoord), { peek: true }); // looked at, not entered (utils/unenteredCopies.js)
     const ownerUsername = r.grid.gridType === 'homestead' ? player.username : null;
     return res.json({ grid: buildGridPayload(r.grid, playerId, { ownerUsername }), ownerUsername });
   } catch (err) {

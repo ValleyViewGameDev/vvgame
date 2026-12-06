@@ -27,6 +27,11 @@ import { isSeamlessWorldOn } from './seamlessWorld';
 export const GRID_TILES = 64;
 const MAX_PARALLEL = 2;
 const RETRY_MS = 30 * 1000;
+// A loaded neighbour is good for an hour, then it is loaded again before it is used. The server
+// deletes copies nobody enters (game-server/utils/unenteredCopies.js) only when no client has loaded
+// them for days, and this is the client's half of that: it never crosses into a copy on the strength
+// of a bundle it has held since yesterday.
+const BUNDLE_MAX_AGE_MS = 60 * 60 * 1000;
 
 const entries = new Map();   // gridCoord -> entry
 const listeners = new Set();
@@ -84,8 +89,12 @@ function fetchNext() {
         entry.bundle = { grid, ownerUsername: response.data.ownerUsername ?? null };
         entry.fetchedAt = Date.now();
         entry.failedAt = 0;
+        // the server made this copy again since it was last loaded (a never-entered copy is deleted
+        // after a week): what is drawn here is a grid that no longer exists, so it is drawn afresh
+        const remade = !!entry.gridId && entry.gridId !== String(grid._id);
+        entry.gridId = String(grid._id);
         // drawn from the live grid already (the one just left): keep that picture, it is the newer one
-        if (!entry.ready) {
+        if (!entry.ready || remade) {
           entry.tiles = grid.tiles;
           entry.resources = enrichGridResources(grid.resources, ctx.masterResources);
           entry.npcs = npcList(grid.NPCsInGrid);
@@ -169,16 +178,25 @@ export function refresh(gridCoord) {
   fetchNext();
 }
 
+/** A bundle held too long is let go and loaded again (BUNDLE_MAX_AGE_MS); the entry stays, still drawn. */
+function fresh(entry) {
+  if (entry?.bundle && entry.fetchedAt && Date.now() - entry.fetchedAt > BUNDLE_MAX_AGE_MS) {
+    entry.bundle = null;
+    setTimeout(fetchNext, 0);
+  }
+  return entry;
+}
+
 /** The server bundle for a ring cell ({ grid, ownerUsername }), or null when it is not loaded. */
 export function bundleFor(gridCoord) {
-  const entry = entries.get(Number(gridCoord));
+  const entry = fresh(entries.get(Number(gridCoord)));
   return entry && entry.bundle ? entry.bundle : null;
 }
 
 /** What is known about a ring cell (ready, tiles, resources, ...), or null when it is not in the ring. */
-export function entryFor(gridCoord) { return entries.get(Number(gridCoord)) || null; }
+export function entryFor(gridCoord) { return fresh(entries.get(Number(gridCoord))) || null; }
 
-export function getEntries() { return [...entries.values()]; }
+export function getEntries() { return [...entries.values()].map(fresh); }
 
 const SIDES = { N: [-1, 0], E: [0, 1], S: [1, 0], W: [0, -1] };
 /**

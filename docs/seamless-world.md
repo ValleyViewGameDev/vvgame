@@ -7,7 +7,7 @@ It is ON unless a player turns it off in Settings, where it is called **"Render 
 localStorage `vv:seamlessWorld`, `'0'` = off), never on the player, so a phone can have it off
 while a desktop has it on. Nothing else gates it: the developer check is gone. The code name stays
 "seamless world". The known cost of having it on for everyone is the grid copies it creates
-("Costs and risks to judge it by"; the cleanup is backlog BL-33). What follows is how it was built,
+("Costs and risks to judge it by", with the cleanup that keeps them in check). What follows is how it was built,
 as a developer prototype.
 
 Owner, 2026-12-02: "prototype continuous rendering of the world": the 8 grids around the player's
@@ -224,13 +224,43 @@ Also in this pass:
   standing in a grid creates up to 8 copies around it (a copy is ~70 KB in the database). A player
   ends up owning a border of never-entered copies around wherever they have been: roughly 1.5x to
   3x the copies they would have had (9x for one grid entered and left). Accepted when it went live
-  for everyone (2026-12-06); the remedy chosen is a cleanup of never-entered copies, backlog BL-33.
+  for everyone (2026-12-06), with a cleanup of never-entered copies (BL-33, built the same day:
+  below).
   The other remedy, a read-only "peek" that draws from the template until the cell is really
   entered, needs grid creation made repeatable first (wild crops are placed at random).
 - **Memory and frame time.** A built ring grid is ~4,100 ground sprites and up to ~2,800 resource
   sprites, and their atlas pages stay on the GPU. Near a corner three are built. If this direction
   holds, the ground should be baked to a few textures per grid and the resources windowed.
 - **One process, one writer per grid** is untouched: only the live grid is ever written.
+
+## The cleanup: copies nobody enters (BL-33, 2026-12-06)
+
+`game-server/utils/unenteredCopies.js`. One field on the Grid, `peekedAt`:
+
+- **set** when `/grid-prefetch` (the ring, and the older edge prefetch) CREATES a Town or Valley
+  copy: the copy was made to be looked at. The date is the last time a client loaded it, moved on
+  at most once a day, so a neighbour a player keeps walking past stays and each look is not a write.
+- **cleared** by any real entry: `resolveCellGrid` is called without `peek` by enter-grid, Snug
+  travel and the developer's teleport, and that clears it (awaited, before the player is placed).
+- **absent** on every copy that was entered, and on every copy that existed before this was built.
+
+The daily purge (`schedulers/purgeScheduler.js`, production only) deletes marked Town / Valley
+copies not looked at for 7 days, never one a player's `location.g` points at. By hand:
+`node game-server/scripts/purge-unentered.js` lists what would go, per player; `--apply` deletes.
+Only a marked copy can ever be deleted, so the rule fails safe: a lost mark means a copy is kept.
+
+What it does not do: the copies made before 2026-12-06 that nobody entered (the owner's from the
+prototype, everyone's from the day it was on for all) carry no mark and stay. They are few. If they
+ever matter, mark them from `Player.gridsVisited` in a one-off script.
+
+Two things keep a client from walking into a copy deleted under it. The server only deletes a copy
+no client has loaded for about six days (a load moves the mark to within a day). And the client
+lets go of a neighbour's bundle after an hour (`WorldRing.js` `BUNDLE_MAX_AGE_MS`) and loads it
+again before a seamless crossing uses it; if the copy comes back with a different id, the server
+made it again, and the ring draws it afresh.
+
+Tests: `node --test utils/unenteredCopies.test.js` (in `game-server/`), and the ring's reload in
+`World/WorldRing.test.js`.
 
 ## Where things are
 

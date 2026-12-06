@@ -16,6 +16,7 @@ const Settlement = require('../models/settlement');
 const gridResourceManager = require('./GridResourceManager');
 const gridTileManager = require('./GridTileManager');
 const { performGridCreation } = require('./createGridLogic');
+const { notePeek } = require('./unenteredCopies');
 const { restoreHopeGuardians } = require('./hopeReset');
 const { applySeasonTiles } = require('./seasonTiles');
 const { createDungeonGrid, resetDungeonGrid, FTUE_TEMPLATE, FTUE_KEY } = require('./dungeonUtils');
@@ -93,6 +94,9 @@ async function resolveCellGrid(player, frontier, gridCoord, hints = {}) {
   // round trip here is ~35 ms, and enter-grid pays them in sequence (2026-10-07).
   // { visitHomesteads } a developer may load someone else's homestead (read-only on the client,
   // every write route refuses a grid the player does not own; owner 2026-11-25).
+  // { peek } the copy is wanted to be LOOKED AT, not entered (`/grid-prefetch`: the large world's
+  // ring, the edge prefetch). Every other caller is an entry. utils/unenteredCopies.js keeps the
+  // difference on the copy, so copies nobody ever enters can be deleted (BL-33).
   const found = hints.found || await findCell(frontier, gridCoord);
   if (!found) throw Object.assign(new Error('no such cell'), { status: 404, reason: 'no-cell' });
   const { settlement, cell } = found;
@@ -118,15 +122,18 @@ async function resolveCellGrid(player, frontier, gridCoord, hints = {}) {
   const isMyCopy = existing && existing.ownerId && String(existing.ownerId) === String(player._id)
     && Number(existing.gridCoord) === Number(gridCoord);
   let grid = isMyCopy ? existing : await Grid.findOne({ ownerId: player._id, gridCoord: Number(gridCoord) });
+  let createdNow = false;
   if (!grid) {
     const created = await performGridCreation({
       gridCoord: Number(gridCoord), gridType: cell.gridType, settlementId: settlement._id, frontierId: frontier._id,
       ownerId: player._id, perPlayer: true, seasonNumber: frontier.seasons?.seasonNumber ?? null,
     });
     grid = await Grid.findById(created.gridId);
+    createdNow = true;
   } else {
     grid = await applySeasonCatchUp(grid, frontier);
   }
+  if (grid) await notePeek(grid, { peek: !!hints.peek, created: createdNow });
   return { grid, settlement, cell };
 }
 

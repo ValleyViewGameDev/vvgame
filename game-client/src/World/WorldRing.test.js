@@ -120,3 +120,37 @@ describe('where the drawn world fades out (fadeSides)', () => {
     expect(WorldRing.fadeSides()).toEqual([]);
   });
 });
+
+test('a neighbour held for over an hour is loaded again before it is used; a copy the server made again is redrawn', async () => {
+  WorldRing.setCentre(TOWN, 'town', { playerId: 'p1', masterResources: [{ type: 'x' }] });
+  await settle(); await settle(); await settle(); await settle();
+  const before = WorldRing.entryFor(1134);
+  expect(before.bundle.grid._id).toBe('g1134');
+  const version = before.version;
+
+  // an hour and a bit later (the tab was left open); meanwhile the server deleted the never-entered
+  // copy of 1134 and makes a new one when asked (game-server/utils/unenteredCopies.js)
+  const realNow = Date.now;
+  const later = realNow() + 61 * 60 * 1000;
+  const clock = jest.spyOn(Date, 'now').mockImplementation(() => later);
+  axios.post.mockClear();
+  axios.post.mockImplementation((url, body) => Promise.resolve({
+    data: { grid: body.gridCoord === 1134 ? { ...grid(1134), _id: 'g1134-again', tiles: [['w']] } : grid(body.gridCoord), ownerUsername: null },
+  }));
+  try {
+    expect(WorldRing.bundleFor(1134)).toBeNull();                    // not crossed into on an old bundle
+    expect(WorldRing.entryFor(1134)).toMatchObject({ ready: true }); // still drawn meanwhile
+    expect(WorldRing.getEntries().every((e) => !e.bundle && e.ready)).toBe(true); // every one of them is as old
+    for (let i = 0; i < 12; i++) await settle();                     // two at a time
+    expect(axios.post.mock.calls.map((c) => c[1].gridCoord)).toContain(1134);
+    expect(WorldRing.bundleFor(1134).grid._id).toBe('g1134-again');
+    expect(WorldRing.entryFor(1134).tiles).toEqual([['w']]);         // the new copy's ground, not the deleted one's
+    expect(WorldRing.entryFor(1134).version).toBeGreaterThan(version); // so its picture is built again
+    // a copy that is the same one keeps its picture
+    const same = WorldRing.entryFor(1124);
+    expect(same.bundle.grid._id).toBe('g1124');
+    expect(same.version).toBe(1);
+  } finally {
+    clock.mockRestore();
+  }
+});

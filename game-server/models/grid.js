@@ -87,6 +87,10 @@ const GridSchema = new mongoose.Schema({
   templateKey: { type: String, default: null },    // what this grid was generated from (e.g. 'town/townN', 'valleyFixedCoord/1011100', 'dungeon:d001', 'ftue-cave')
   seasonNumber: { type: Number, default: null },   // season this copy was last caught up to (trees / snow)
   resetEpoch: { type: Date, default: null },       // dungeons: when this copy was last reset from its template
+  // Set only on a Town / Valley copy that was made to be LOOKED AT (the large world's ring) and has never
+  // been entered: when the player's client last loaded it. Cleared on the first real entry. A marked copy
+  // not looked at for a week is deleted (utils/unenteredCopies.js); a copy without the field never is.
+  peekedAt: { type: Date },
   
   // COMPACT RESOURCE AND TILE STORAGE (V2 format)
   resources: {
@@ -111,6 +115,7 @@ const GridSchema = new mongoose.Schema({
 GridSchema.index({ frontierId: 1, gridType: 1 });
 GridSchema.index({ ownerId: 1, gridCoord: 1 }, { partialFilterExpression: { gridCoord: { $type: 'number' } } });
 GridSchema.index({ ownerId: 1, templateKey: 1 });
+GridSchema.index({ peekedAt: 1 }, { sparse: true }); // only the never-entered copies are in it (the daily purge's one query)
 
 const Grid = mongoose.model('Grid', GridSchema, 'grids'); // Ensure 'grids' is the correct collection name
 module.exports = Grid;

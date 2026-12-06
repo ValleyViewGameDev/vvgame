@@ -207,21 +207,3 @@ talking, exploring a valley or a fight), record them from a clean test account (
 never Oberon), and cut them to the platforms' formats (vertical for Reels / TikTok).
 **Plan (2026-11-11):** `docs/social-video-plan.md` (eight videos, shot lists, recording and
 editing steps); assets go in `ads/` (`ads/README.md`).
-
-### BL-33: Delete grid copies a player never entered (the large world's border)
-
-Added 2026-12-06. Not a launch blocker.
-
-**What.** "Render large world" (the seamless world, on for everyone since 2026-12-06) draws the
-Town and Valley grids around the one a player stands in, and loading them CREATES the player's
-copy of each (`POST /api/grid-prefetch` -> `resolveCellGrid`). So every player owns a border of
-copies they never walked into, about 70 KB each: roughly 1.5x to 3x the copies they would
-otherwise have, 9x for a player who enters one valley grid and turns back. **Idea (owner's
-pick over a read-only "peek"):** stamp a copy the first time it is really entered, and delete
-copies never entered after a week. **Where to start.** `routes/enterGridRoutes.js` (`/enter-grid`
-stamps, `/grid-prefetch` does not), a daily job beside `schedulers/purgeScheduler.js`, and a dry
-run script like `scripts/purge-abandoned.js`. To settle first: copies that exist today have no
-stamp (treat as entered, or backfill from `Player.gridsVisited`); a copy the player is standing
-next to right now must not be deleted under them (age from creation, and the ring refetches a
-missing one anyway). Related: BL-32 (grid writes and the Atlas backup bill), docs/seamless-world.md
-"Costs and risks to judge it by".
