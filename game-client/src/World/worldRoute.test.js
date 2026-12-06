@@ -145,3 +145,36 @@ describe('a route across grids', () => {
     expect(ms).toBeLessThan(400);
   });
 });
+
+// Owner 2026-12-07, Oberon in 1011153 tapping the pavement just inside 1011154: "it says I can't go that
+// way", and a tap further in went round by another grid. 1011154 has a 4 x 4 Mountain Large anchored on
+// its EAST edge (63, 5), so its footprint runs on to x = 64..66, off the grid. Those tiles were counted
+// as (0..2, 3..6): the pavement at the grid's WEST edge, where the route comes in.
+describe('a thing whose footprint hangs over its grid\'s edge', () => {
+  const overhang = () => {
+    const shadows = [];
+    for (let dx = 0; dx < 4; dx++) for (let dy = 0; dy < 4; dy++) if (dx || dy) shadows.push({ type: 'shadow', x: 63 + dx, y: 5 - dy, passable: false });
+    return { resources: [{ type: 'Mountain Large', x: 63, y: 5, passable: false }, ...shadows] };
+  };
+  test('closes only the tiles it stands on, in a search of one grid', () => {
+    const g = grid(0, 0, [], overhang());
+    const open = buildWorldPassability([g], { masterResources: master, currentPlayer: {} });
+    for (let y = 2; y <= 6; y++) for (let x = 0; x <= 2; x++) expect(open(x, y)).toBe(true);
+    expect(open(63, 5)).toBe(false);
+    expect(open(63, 2)).toBe(false);
+    expect(findPath({ x: 5, y: 4 }, { x: 0, y: 4 }, open)).toHaveLength(5);
+  });
+  test('and the route across the border into that grid is the short one', () => {
+    const east = grid(1, 0, [], overhang());
+    const path = route([grid(0, 0), east, grid(0, -1), grid(1, -1)], { x: 60, y: 3 }, { x: 64, y: 3 });
+    expect(path).toEqual([{ x: 61, y: 3 }, { x: 62, y: 3 }, { x: 63, y: 3 }, { x: 64, y: 3 }]);
+    expect(route([grid(0, 0), east], { x: 60, y: 4 }, { x: 66, y: 4 })).toHaveLength(6);
+  });
+  test('an NPC body reaching past the edge does the same', () => {
+    const npcs = ringNpcs([{ id: 'd', type: 'Dragon', x: 63, y: 5 }], master); // 2 x 2: (63..64, 4..5)
+    const open = buildWorldPassability([grid(0, 0, [], { npcs })], { masterResources: master, currentPlayer: {} });
+    expect(open(0, 5)).toBe(true);
+    expect(open(0, 6)).toBe(true);
+    expect(open(63, 4)).toBe(false);
+  });
+});

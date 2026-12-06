@@ -52,9 +52,14 @@ export function buildPassability({ tiles, resources, npcs, masterResources, curr
       tilePassable.set(r.type, !!r.passable);
     }
   }
+  // Only tiles of THIS grid: a footprint that hangs over the grid's edge (a Mountain Large anchored on
+  // the east edge has shadow tiles at x = 64..66) names tiles that are not in it, and their keys are
+  // other tiles' keys: (64, y) is (0, y + 1). Those closed the pavement at the grid's west edge, so a
+  // tap there said "can't go that way" and a route into the grid went round by another (owner 2026-12-07).
+  const inGrid = (x, y) => x >= 0 && y >= 0 && x < GRID && y < GRID;
   const blockedByResource = new Set();
   for (const res of resources || []) {
-    if (!res || res.passable !== false || !Number.isInteger(res.x) || !Number.isInteger(res.y)) continue;
+    if (!res || res.passable !== false || !Number.isInteger(res.x) || !Number.isInteger(res.y) || !inGrid(res.x, res.y)) continue;
     // A door opens for a player who has its key: route through it, as a key press would
     if (res.action === 'door' && checkDoorAccess(res, currentPlayer, null)?.hasAccess) continue;
     blockedByResource.add(key(res.x, res.y));
@@ -64,7 +69,7 @@ export function buildPassability({ tiles, resources, npcs, masterResources, curr
   for (const npc of npcList) {
     // Spawners are passable (BL-19), whatever their row or saved record says
     if (npc && npc.passable === false && npc.action !== 'spawn' && npc.position) {
-      for (const c of npcCells(npc)) blockedByNpc.add(key(c.x, c.y)); // its whole body (a 2 x 2 Phoenix blocks four tiles)
+      for (const c of npcCells(npc)) if (inGrid(c.x, c.y)) blockedByNpc.add(key(c.x, c.y)); // its whole body (a 2 x 2 Phoenix blocks four tiles)
     }
   }
   const inBoat = !!currentPlayer?.isinboat;
