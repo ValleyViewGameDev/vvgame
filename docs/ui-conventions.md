@@ -354,7 +354,7 @@ value rather than trust this page.
   | Action button | `.shared-buttons .btn-basic` + role + size (`SharedButtons.css`) | Lora bold 14, leaf face, `--btn-radius` 12, `--btn-shadow`, presses down 3 px |
   | Card button | `ResourceButton` / `QuestButton` (Kent offers, crafting recipes, shop items, quests) | Berkshire title, Philosopher details, radius 12, `--card-shadow`, state color = leaf (ready) / gray (short, inactive) / sell green (collect) |
   | Chrome button | nav bar buttons, zoom / map / season pills, header links (`App.css`) | round or pill, `--d-pill-*` / `--d-nav-*` tokens |
-  | Close | `<CloseButton />` (`UI/Buttons/CloseButton.js`, class `.close-btn`; `corner` pins it to a modal's top-right) for every panel, modal and chat window | one drawn ×, 32 px hit area with no visible box, secondary ink; on desktop hover the × only darkens to primary ink and grows slightly (no red, no shape behind it; owner 2026-10-20) |
+  | Close | `<CloseButton />` (`UI/Buttons/CloseButton.js`, class `.close-btn`; `corner` pins it to a modal's top-right) for every panel, modal and chat window | one drawn ×, 32 px hit area with no visible box, secondary ink; on desktop hover the × only darkens to primary ink and grows slightly (no red, no shape behind it; owner 2026-10-20). A `Modal` given no `onClose` draws no ×: that is how a modal the player must answer is made, and only the update prompt (`UpdatePrompt.js`, mandatory Refresh since 2026-12-06) uses it |
   | Tab | `.tab-button` (`Panel.css`) | Lora, underline when active |
   | Stepper | the `+` / `−` / `Max` beside an amount input | `--btn-radius-sm`, `--btn-shadow-sm` |
   | Dismiss badge | the small round × on a card (Kent offer, notification) | `--radius-round`, berry face |

@@ -612,3 +612,12 @@ Owner: Titania stood on a honey pot in Story, and in Exploring the player wander
 - The player crosses the meadow from the west, comes in by the garden gate and stops beside her on her row. Exploring uses that walk (8.25 to 11.05 s); Story uses the talk that follows.
 - The Quest panel take (`v03-extras@quests`) was recorded again in the same garden, with her held on the same tile.
 - Finals: `soe_v04-exploring_9x16_f.mp4`, `soe_v03-story_9x16_f.mp4`.
+
+### Landscape for YouTube (2026-12-02)
+
+Owner: a desktop-friendly Exploring video to sit beside the portrait ones.
+
+- `CAPTURE_WIDE=1 node capture.js shot <name>` records a 960 x 540 page at 2x (1920 x 1080): the desktop layout with a mouse, not the phone layout turned sideways. Wide takes go to `video/raw-wide/`, so they never replace the portrait takes.
+- An edit with `"wide": true` cuts from `raw-wide/` at 1920 x 1080; the logo and address become a corner mark, bottom left.
+- A wide frame is 21 columns across up close and 38 at the middle zoom; the widest zoom is wider than a grid, so it is not used. Walks head for the middle of the grid and stay 12 tiles from its sides (`stroll`), and the desert run holds the middle zoom only between columns 20 and 30.
+- Edit: `edits/v04-exploring-wide.json` -> `soe_v04-exploring_16x9_a.mp4` (same stops and order as the portrait cut, Titania's with the zoom in to the two of them).

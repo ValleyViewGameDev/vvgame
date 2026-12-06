@@ -20,9 +20,18 @@ const REPO = path.resolve(HERE, '../..');
 // Ad assets live OUTSIDE this repository (GameDevelopment/ads/vvgame/: the recordings and videos are
 // far too large for git). ADS_DIR overrides the place.
 const ADS = process.env.ADS_DIR || path.resolve(REPO, '../ads/vvgame');
-const W = 1080, H = 1920, FPS = 30;
-// Text stays inside the box every platform leaves clear (plan §3): 250 top, 450 bottom.
-const CAPTION_BOTTOM = 470;
+const name = process.argv[2];
+if (!name) { console.log('usage: node edit.js <name>'); process.exit(1); }
+const edit = JSON.parse(fs.readFileSync(path.join(HERE, 'edits', `${name}.json`), 'utf8'));
+// `wide: true` = a landscape video for YouTube, 1920 x 1080, cut from the takes in video/raw-wide/
+// (CAPTURE_WIDE=1 node capture.js ...); otherwise the 1080 x 1920 phone frame.
+const WIDE = !!edit.wide;
+const W = WIDE ? 1920 : 1080, H = WIDE ? 1080 : 1920, FPS = 30;
+const RAW = WIDE ? 'video/raw-wide' : 'video/raw';
+// Text stays inside the box every platform leaves clear (plan §3): 250 top, 450 bottom. A
+// landscape frame has no such strips: text sits just above the bottom edge.
+const CAPTION_BOTTOM = WIDE ? 90 : 470;
+const SIDES = WIDE ? 'left:260px;right:260px' : 'left:70px;right:140px';
 
 const FONTS = '<link href="https://fonts.googleapis.com/css2?family=Berkshire+Swash&family=Lora:wght@500;700&display=swap" rel="stylesheet">';
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -31,7 +40,7 @@ const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt
 // `size` (px, default 84; a long quote wants about 60).
 const captionHtml = (c) => `<!doctype html><html><head>${FONTS}<style>
   html,body{margin:0;width:${W}px;height:${H}px;background:transparent}
-  .c{position:absolute;left:70px;right:140px;bottom:${CAPTION_BOTTOM}px;text-align:center;
+  .c{position:absolute;${SIDES};bottom:${CAPTION_BOTTOM}px;text-align:center;
      font:400 ${c.size || 84}px/1.12 'Berkshire Swash',serif;color:#fff;
      -webkit-text-stroke:${c.size && c.size < 70 ? 8 : 10}px #1d2b06;paint-order:stroke fill;
      text-shadow:0 6px 14px rgba(0,0,0,.55)}
@@ -41,16 +50,22 @@ const captionHtml = (c) => `<!doctype html><html><head>${FONTS}<style>
 
 // `brand` ({ url }): the logo on its cream panel with the address under it, in the caption's place
 // for the whole video (owner 2026-11-15: no captions on the gameplay videos, the name instead).
-const brandHtml = (b, logo) => `<!doctype html><html><head>${FONTS}<style>
+// In a landscape frame the band is a corner mark, bottom left, out of the middle of the picture.
+const brandHtml = (b, logo) => (WIDE ? `<!doctype html><html><head>${FONTS}<style>
+  html,body{margin:0;width:${W}px;height:${H}px;background:transparent}
+  .b{position:absolute;left:56px;bottom:52px;display:flex;flex-direction:column;align-items:center;gap:16px}
+  img{width:${b.width || 400}px;padding:18px 26px;border-radius:22px;background:#fffbb3;box-shadow:0 6px 16px rgba(0,0,0,.45)}
+  .u{font:700 40px/1 'Lora',serif;color:#fff;letter-spacing:.01em;-webkit-text-stroke:7px #1d2b06;paint-order:stroke fill;text-shadow:0 4px 10px rgba(0,0,0,.55)}
+</style></head><body><div class="b"><img src="${logo}">${b.url ? `<div class="u">${esc(b.url)}</div>` : ''}</div></body></html>` : `<!doctype html><html><head>${FONTS}<style>
   html,body{margin:0;width:${W}px;height:${H}px;background:transparent}
   .b{position:absolute;left:70px;right:140px;bottom:${CAPTION_BOTTOM - 80}px;display:flex;flex-direction:column;align-items:center;gap:26px}
   img{width:${b.width || 660}px;padding:28px 40px;border-radius:32px;background:#fffbb3;box-shadow:0 8px 20px rgba(0,0,0,.45)}
   .u{font:700 62px/1 'Lora',serif;color:#fff;letter-spacing:.01em;-webkit-text-stroke:9px #1d2b06;paint-order:stroke fill;text-shadow:0 4px 10px rgba(0,0,0,.55)}
-</style></head><body><div class="b"><img src="${logo}">${b.url ? `<div class="u">${esc(b.url)}</div>` : ''}</div></body></html>`;
+</style></head><body><div class="b"><img src="${logo}">${b.url ? `<div class="u">${esc(b.url)}</div>` : ''}</div></body></html>`);
 
 const endCardHtml = (card, logo) => `<!doctype html><html><head>${FONTS}<style>
   html,body{margin:0;width:${W}px;height:${H}px;background:#77ac0d}
-  .w{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:56px;
+  .w{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:${WIDE ? 36 : 56}px;
      background:radial-gradient(ellipse at 50% 42%,#93c626 0%,#77ac0d 55%,#5d8a08 100%)}
   img{width:760px;padding:44px 56px;border-radius:36px;background:#fffbb3;box-shadow:0 14px 30px rgba(0,0,0,.35)} /* the logo is green: it needs the cream panel under it */
   .l{font:400 76px/1.1 'Berkshire Swash',serif;color:#fffbb3;text-shadow:0 4px 8px rgba(0,0,0,.4)}
@@ -68,13 +83,10 @@ async function renderPngs(jobs) {
   await browser.close();
 }
 
-const name = process.argv[2];
-if (!name) { console.log('usage: node edit.js <name>'); process.exit(1); }
-const edit = JSON.parse(fs.readFileSync(path.join(HERE, 'edits', `${name}.json`), 'utf8'));
 // A segment may name its own `source` take; the edit's `source` is the default.
 const takes = {};
 // A take is named `<folder>` (file of the same name) or `<folder>/<name>`.
-const takePath = (src, ext) => { const [dir, name = dir] = src.split('/'); return path.join(ADS, 'video/raw', dir, `${name}.${ext}`); };
+const takePath = (src, ext) => { const [dir, name = dir] = src.split('/'); return path.join(ADS, RAW, dir, `${name}.${ext}`); };
 const take = (src) => (takes[src] ||= { rec: takePath(src, 'rec'), marks: JSON.parse(fs.readFileSync(takePath(src, 'marks.json'), 'utf8')).marks, input: Object.keys(takes).length });
 // A mark's label, or a number: seconds into the recording itself. (A take that stalled, at a
 // teleport say, records less time than passed, so its marks sit late: read the frames and give seconds.)

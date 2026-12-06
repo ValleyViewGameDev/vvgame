@@ -32,7 +32,13 @@ const GAME_URL = process.env.CAPTURE_URL || 'http://localhost:3000';
 // so the take is 864 x 1536 and edit.js scales it to 1080 x 1920. A page of 1080 x 1920 CSS
 // pixels gets the desktop layout, where a 280 px panel is a sliver of the frame; 360 x 640 at 3x
 // recorded corrupt frames. A shot may set its own `device`.
-const DEFAULT_DEVICE = { viewport: { width: 432, height: 768 }, scale: 2, mobile: true };
+const PHONE = { viewport: { width: 432, height: 768 }, scale: 2, mobile: true };
+// CAPTURE_WIDE=1: a landscape take for YouTube (owner 2026-12-02), 960 x 540 at 2x = 1920 x 1080.
+// That page gets the DESKTOP layout (wider than 767 px, taller than 500 px) with a mouse, not
+// touch. Wide takes go to video/raw-wide/, so they never replace the portrait ones.
+const WIDE = !!process.env.CAPTURE_WIDE;
+const DEFAULT_DEVICE = WIDE ? { viewport: { width: 960, height: 540 }, scale: 2, mobile: false } : PHONE;
+const RAW = WIDE ? 'video/raw-wide' : 'video/raw';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -130,7 +136,7 @@ async function shot(name, { headed }) {
   const device = def.device || DEFAULT_DEVICE;
   const { viewport } = device;
   const out1080 = { width: Math.round(viewport.width * device.scale), height: Math.round(viewport.height * device.scale) };
-  const outDir = path.join(ADS, 'video/raw', def.folder || name);
+  const outDir = path.join(ADS, RAW, def.folder || name);
   fs.mkdirSync(outDir, { recursive: true });
   const outFile = path.join(outDir, `${name}.rec`); // container is whatever the recorder chose; edit.js probes it
   const partFile = `${outFile}.part`;                // a failed take never replaces the last good one

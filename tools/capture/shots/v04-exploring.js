@@ -55,10 +55,15 @@ async function stroll(page, { mark }, s) {
   mark('go');
   const t0 = Date.now(); const legs = [];
   let heading = s.toward || null;
+  // A landscape frame is 21 columns across up close and nothing is drawn past a grid's edge: the
+  // walk heads for the middle of the grid and stays where the close picture is all ground.
+  const v = page.viewportSize(); const wide = v.width > v.height;
+  const inside = wide ? { x0: 12, x1: 51, y0: 7, y1: 56 } : undefined;
+  if (wide && !heading) { const me = await myTile(page); heading = { x: me.x < 32 ? 1 : -1, y: (32 - me.y) / 64 }; }
   for (let i = 0; i < 6 && Date.now() - t0 < 2800; i++) {
     if (await hurt(page)) { console.log('  health low, leaving'); break; }
     const from = await myTile(page);
-    const t = await leg(page, { toward: heading, ahead: !!heading && i > 0 });
+    const t = await leg(page, { toward: heading, ahead: !!heading && i > 0, ...(inside ? { inside } : {}) });
     if (!t) break;
     if (!heading) heading = { x: t.x - from.x, y: t.y - from.y };
     legs.push(t.steps);
@@ -76,8 +81,13 @@ async function stroll(page, { mark }, s) {
 // edge of a grid (the widest zoom shows 31 columns and 55 rows).
 async function desertRun(page, { mark }) {
   const BAND = { x0: 13, x1: 51, y0: 28, y1: 36 };
-  const WEST = 16, EAST = 48;
-  const zoomFor = (x) => (x < 21 || x > 43 ? CLOSE : x < 26 || x > 38 ? FARISH : FAR);
+  const WEST = 16; let EAST = 48;
+  // A landscape frame is 21 columns across up close and 38 at the middle zoom, and this desert's
+  // east edge is near column 52: the run ends at 40, and the middle zoom is only held from 20 to
+  // 30, in short legs so that stretch lasts long enough to be seen.
+  const wide = page.viewportSize().width > page.viewportSize().height;
+  const zoomFor = wide ? (x) => (x < 20 || x > 30 ? CLOSE : FARISH) : (x) => (x < 21 || x > 43 ? CLOSE : x < 26 || x > 38 ? FARISH : FAR);
+  if (wide) EAST = 40;
   const east = async (cap) => {
     const me = await myTile(page); const reach = await tapReach(page);
     const to = await leg(page, { dx: Math.min(reach.dx, cap), toward: { x: 1, y: (32 - me.y) * 0.15 }, ahead: true, inside: BAND, min: 2 });
@@ -102,7 +112,7 @@ async function desertRun(page, { mark }) {
     if (me.x >= EAST) break;
     const want = zoomFor(me.x);
     if (want !== level) { const key = want < level ? '-' : '='; await page.keyboard.press(key); mark(`zoom${key === '-' ? 'out' : 'in'}`); level = level === CLOSE ? FARISH : level === FAR ? FARISH : want; await sleep(150); }
-    const to = await east(level === CLOSE ? 3 : 5);
+    const to = await east(wide ? (level === CLOSE ? 4 : 3) : level === CLOSE ? 3 : 5);
     if (to) tiles += to.steps; else await sleep(200);
   }
   await sleep(500);

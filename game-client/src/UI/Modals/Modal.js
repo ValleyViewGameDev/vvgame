@@ -17,8 +17,9 @@ function Modal({ isOpen = true, onClose, title, children, custom, message, messa
       {/* size: "small" | "narrow" | "medium" | "large" | "xlarge" (docs/ui-conventions.md §2, modal
           widths); "standard" (the default) takes no tier class */}
       <div className={`modal-container ${size && size !== "standard" ? `modal-${size}` : ""} ${className || ""}`}>
-        {/* Close Button (X style) */}
-        <CloseButton corner onClick={onClose} />
+        {/* Close Button (X style); none without onClose: a modal that must be answered (the
+            update prompt) has no way out but its own button (docs/ui-conventions.md §2) */}
+        {onClose && <CloseButton corner onClick={onClose} />}
 
         {title && <h2 className="modal-title">{title}</h2>}
 
