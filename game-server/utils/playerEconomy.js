@@ -26,6 +26,7 @@ const masterResources = require('../tuning/resources.json');
 const globalTuning = require('../tuning/globalTuning.json');
 const { isCurrency } = require('./inventoryUtils');
 const { recordQuestCompleted } = require('./analytics');
+const { currentSeasonType } = require('./currentSeason');
 
 let masterSkills = null;
 function loadMasterSkills() {
@@ -295,8 +296,10 @@ function grantSkillOrPower(player, def, qty = 1, { applyTrophy } = {}) {
   else list.push({ type: def.type, quantity: qty });
   player.markModified?.(field);
   let trophy = null;
+  let seeds = [];
   if (def.category === 'skill') {
     advanceQuests(player, 'Acquire', def.type, qty);
+    if (!owned) seeds = grantStarterSeeds(player, def);
     if (applyTrophy) {
       const t = applyTrophy(player, 'Skill Builder', 1);
       if (t.success) trophy = { name: 'Skill Builder', trophy: t.trophy, isNewMilestone: t.isNewMilestone };
@@ -304,7 +307,34 @@ function grantSkillOrPower(player, def, qty = 1, { applyTrophy } = {}) {
   } else if (def.output === 'range' && typeof def.qtycollected === 'number') {
     player.range = (player.range || 0) + def.qtycollected;
   }
-  return { ok: true, alreadyOwned: !!owned, trophy };
+  return { ok: true, alreadyOwned: !!owned, trophy, seeds };
+}
+
+/**
+ * The seeds a farming skill comes with (globalTuning.skillStarterSeeds, owner 2026-12-07): every
+ * crop plot gives back one of its own crop, so a newly learned plot was useless until the player
+ * found that first crop somewhere ("got Green Thumb but can't grow any of it"). The crops are the
+ * skill's own plots up to `levelSpan` levels above the skill that grow now (no season, or this
+ * season; utils/currentSeason.js), `qty` of each, each only if it fits. Returns [{ type, qty }].
+ */
+function starterSeedsFor(skillDef, seasonType) {
+  const cfg = globalTuning.skillStarterSeeds;
+  if (!cfg || !(cfg.skills || []).includes(skillDef.type)) return [];
+  const maxLevel = Number(skillDef.level || 0) + Number(cfg.levelSpan ?? 1);
+  return masterResources
+    .filter((r) => r.category === 'farmplot' && r.requires === skillDef.type && r.output
+      && Number(r.level || 0) <= maxLevel && (!r.season || r.season === seasonType))
+    .map((r) => ({ type: r.output, qty: Number(cfg.qty) || 3 }));
+}
+
+function grantStarterSeeds(player, skillDef) {
+  const given = [];
+  for (const s of starterSeedsFor(skillDef, currentSeasonType())) {
+    if (!roomFor(player, s.type, s.qty).ok) continue;
+    grant(player, s.type, s.qty);
+    given.push(s);
+  }
+  return given;
 }
 
 const DEFAULT_SCROLL_REVEAL_ODDS = { common: 38, uncommon: 28, rare: 22, epic: 8, legendary: 4 };
@@ -693,6 +723,7 @@ module.exports = {
   stationMultiplier,
   hasSkillOrPower,
   grantSkillOrPower,
+  starterSeedsFor,
   rollScrollReveal,
   gemTopUpCost,
   rollPetReward,

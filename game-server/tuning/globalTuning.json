@@ -151,6 +151,11 @@
     },
     "startPhase": "waiting"
   },
+  "skillStarterSeeds": {
+    "skills": ["Green Thumb"],
+    "qty": 3,
+    "levelSpan": 1
+  },
   "seasons": {
     "phases": {
       "onSeason": 129600,

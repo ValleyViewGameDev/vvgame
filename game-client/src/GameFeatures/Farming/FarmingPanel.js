@@ -243,6 +243,15 @@ const FarmingPanel = ({
               const skillColor = meetsSkillRequirement ? 'var(--color-text-positive)' : 'var(--color-text-negative)';
               const levelColor = meetsLevel ? 'var(--color-text-positive)' : 'var(--color-text-negative)';
               const regionColor = meetsRegion ? 'var(--color-text-positive)' : 'var(--color-text-negative)';
+              // The plot's own crop is its seed (ingredient1 = output): a player who has unlocked it
+              // but holds none is told where the first one comes from (owner 2026-12-07)
+              const seedType = item.output && item.ingredient1 === item.output ? item.output : null;
+              const seedMissing = !!seedType && requirementsMet && getPlayerQuantity(seedType, inventory, backpack) < (item.ingredient1qty || 1);
+              const seedLine = !seedMissing ? ''
+                : `<span style="color: var(--color-text-negative);">${(item.season
+                  ? (strings[17030] || 'You need a {crop} to plant this. In {season} they grow wild in the Town.').replace('{season}', getLocalizedString(item.season, strings))
+                  : (strings[17031] || 'You need a {crop} to plant this. Look for one at the Global Market.')
+                ).replace('{crop}', getLocalizedString(seedType, strings))}</span>`;
               const regionLine = item.growregion
                 ? `<span style="color: ${regionColor};">${String(strings[17022] || 'Only grows in {region}').replace('{region}', getLocalizedString(item.growregion, strings))}</span>`
                 : '';
@@ -254,7 +263,8 @@ const FarmingPanel = ({
                 (item.level ? `<span style="color: ${levelColor};">${strings[10149] || 'Level'} ${item.level}</span>` : '') +
                 regionLine +
                 (item.requires ? `<span style="color: ${skillColor};">${strings[460]}${getLocalizedString(item.requires, strings)}</span>` : '') +
-                `${strings[461]}<div>${formattedCosts}</div>`;
+                `${strings[461]}<div>${formattedCosts}</div>` +
+                seedLine;
 
               const info =
                 `${strings[820]}${

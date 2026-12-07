@@ -1096,7 +1096,7 @@ router.post('/action/npc-trade', async (req, res) => {
 
 /**
  * POST /api/action/shop-buy { playerId, trader, index, gives?, useGems? }
- * → { success, collected: {type, qty}, kind: 'goods' | 'power' | 'skill', trophies, player, seq }
+ * → { success, collected: {type, qty}, kind: 'goods' | 'power' | 'skill', trophies, seeds, player, seq }
  * A shop's offer (traders.json; a shop with no offers sells the items whose source it is). A power
  * or skill joins the player's own (a power already owned is refused); goods are givesqty (room
  * first). Buy quests advance by one; Boat / King's Crown / Trident trophies.
@@ -1122,10 +1122,12 @@ router.post('/action/shop-buy', async (req, res) => {
     const paid = payFor(player, recipe, { useGems });
     if (!paid.ok) return answer(409, paid.reason);
     const trophies = [];
+    let seeds = [];
     if (kind === 'goods') econ.grant(player, offer.gives, qty);
     else {
       const g = econ.grantSkillOrPower(player, def, 1, { applyTrophy });
       if (g.trophy) trophies.push(g.trophy);
+      seeds = g.seeds || []; // a farming skill's starter seeds (globalTuning.skillStarterSeeds)
     }
     econ.advanceQuests(player, 'Buy', offer.gives, 1);
     const tName = SHOP_TROPHIES[offer.gives];
@@ -1135,7 +1137,7 @@ router.post('/action/shop-buy', async (req, res) => {
     }
     player.lastActive = new Date();
     await player.save();
-    return res.json({ success: true, collected: { type: offer.gives, qty }, kind, trophies, gems: paid.gems || 0, player: econ.playerDelta(player), seq: econ.nextSeq() });
+    return res.json({ success: true, collected: { type: offer.gives, qty }, kind, trophies, seeds, gems: paid.gems || 0, player: econ.playerDelta(player), seq: econ.nextSeq() });
   } catch (err) {
     console.error('❌ action/shop-buy failed:', err);
     return res.status(500).json({ success: false, error: 'shop-buy-failed', detail: err.message });

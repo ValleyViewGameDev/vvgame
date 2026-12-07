@@ -152,6 +152,7 @@ mongoose.connect(process.env.MONGODB_URI, {
 .then(() => require('./utils/offerEligibility').ready)
 .then(() => {
     console.log("✅ Connected to MongoDB");
+    require('./utils/currentSeason').refreshSeason(); // the in-memory season (skill starter seeds)
 
     // ✅ Initialize timers after MongoDB connection is established
     if (process.env.NODE_ENV === 'production') {

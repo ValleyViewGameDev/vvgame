@@ -708,6 +708,17 @@ keeps a real mid/late-game edge and makes a lot of money. Wild output on a valle
 | 100 | Garlic, Ginger, Daisy, Tulip; Peach, Orange, Cherry, Coconut trees; Grape Vine |
 | 50 | Sunflower; the regional crops: Blueberry, Coffee Plant, Mulberry Tree |
 
+## 4o. Starter seeds with a farming skill (owner, 2026-12-07)
+
+Every crop plot costs one of its own crop (`ingredient1` = `output`), so a newly learned plot is
+useless until the player holds that crop. A skill listed in `globalTuning.skillStarterSeeds.skills`
+(Green Thumb) gives `qty` (3) of each crop its own plots grow, for plots up to `levelSpan` (1)
+levels above the skill that grow this season or in any season (`playerEconomy.starterSeedsFor`,
+season from `utils/currentSeason.js`): Fall = Pumpkin, Pepper, Onion; Winter = Potato, Garlic,
+Onion; Spring = Strawberry, Onion; Summer = Lettuce, Onion. Only on first learning, and only what
+fits (room rule). The Farming panel tells a player who has unlocked a plot but holds no seed where
+the first one comes from (strings 17030 / 17031).
+
 ## 4d. Trophies
 
 - **Skill Builder** milestones `[1, 5, 10, 15, 20, 30, 40, 50, 75, 100]` (2026-10-12; 75 and

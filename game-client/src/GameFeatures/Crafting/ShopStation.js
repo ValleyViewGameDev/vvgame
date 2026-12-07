@@ -248,7 +248,7 @@ const ShopStation = ({
       return;
     }
     floatPurchase();
-    const { kind, trophies } = answer.data;
+    const { kind, trophies, seeds } = answer.data;
     if (kind === 'power') {
       // a magic item goes on at once when a slot is free (combatGear.js); gear waits for the
       // Combat panel, where the player chooses what to wear
@@ -275,7 +275,14 @@ const ShopStation = ({
       if (def && def.visible === false) continue;
       showNotification('Trophy', t.trophy);
     }
-    updateStatus(`${strings[80]} ${recipe.type}.`);
+    if (kind === 'skill' && seeds?.length) {
+      // a farming skill comes with its first seeds (server: globalTuning.skillStarterSeeds)
+      const list = seeds.map((s) => `${s.qty} ${getLocalizedString(s.type, strings)}`).join(', ');
+      updateStatus((strings[17029] || '{skill} comes with seeds: {seeds}. Plant them on your homestead.')
+        .replace('{skill}', getLocalizedString(recipe.type, strings)).replace('{seeds}', list));
+    } else {
+      updateStatus(`${strings[80]} ${recipe.type}.`);
+    }
     setFetchTrigger(prev => prev + 1);
   };
 

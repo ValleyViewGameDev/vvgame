@@ -14,6 +14,21 @@ item keeps its full entry below and carries **LAUNCH BLOCKER** in its heading.
 
 ## Open
 
+### BL-34: Wild seed crops refill each season
+
+Added 2026-12-07. Not a launch blocker.
+
+**What.** Every crop plot costs one of its own crop as seed, and the free seeds are the wild
+pickups that `seasons.json` (`seasonTownCrops` / `seasonHomesteadCrops`) scatters. That table is
+applied only when a grid is CREATED (`utils/createGridLogic.js`); since BL-30 Towns no longer
+reset, so once a player picks up and spends their Town's wild Pumpkins and Peppers they never come
+back, and a Town made in another season never had this season's. Player feedback 2026-12-07 ("got
+Green Thumb but can not grow any of the thing I was allowed to grow"; likely Leon). **Idea.**
+Top wild seed crops back up once per season when a player enters their Town copy or homestead,
+the same lazy catch-up as trees (`seasonNumber`), up to the season table's mix. **Related.**
+Green Thumb now comes with starter seeds and the Farming panel says where a missing seed comes
+from (2026-12-07); Onion is plantable in every season but is in no season's wild mix.
+
 ### EPIC: NPC / Combat System overhaul (opened 2026-10-07)
 
 **What.** The combat loop, NPC movement, the server trust model for fights, enemy brains,
