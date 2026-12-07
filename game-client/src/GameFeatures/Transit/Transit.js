@@ -1,12 +1,9 @@
-import API_BASE from "../../config";
-import axios from "axios";
 import { changePlayerLocation } from "../../Utils/GridManagement";
 import { getEntryPosition } from './transitConfig';
 import playersInGridManager from "../../GridState/PlayersInGrid";
 import GlobalGridStateTilesAndResources from "../../GridState/GlobalGridStateTilesAndResources";
 import { parseGridCoord, encodeGridCoord } from "../../Utils/gridsVisitedUtils";
 import { worldMapCell } from "../../Utils/WorldMap";
-import FloatingTextManager from "../../UI/FloatingText";
 import { earnTrophy } from "../Trophies/TrophyUtils";
 import { tryAdvanceFTUEByTrigger } from "../FTUE/FTUEutils";
 import { canViewHomesteadSnapshots } from '../../Utils/viewOnly';
@@ -106,22 +103,11 @@ function fallbackEntryPosition(direction, fromX, fromY) {
   return getEntryPosition(direction);
 }
 
-async function resolveSkills(currentPlayer) {
-  if (currentPlayer.skills?.length) return currentPlayer.skills;
-  try {
-    const res = await axios.get(`${API_BASE}/api/inventory/${currentPlayer.playerId}`);
-    return res.data.skills || [];
-  } catch (err) {
-    console.warn("⚠️ Could not fetch skills for transit check:", err.message);
-    return [];
-  }
-}
-
 /**
  * Handle a travel resource click (any "Signpost *") or an edge-walk.
  * The signature is shared with App.js, PlayerMovement.js and FrontierMiniMap.js.
- * `TILE_SIZE` is only used for floating text; `masterResources` and
- * `masterTrophies` are no longer needed here (kept for call-site compatibility).
+ * `TILE_SIZE`, `skills`, `masterResources` and `masterTrophies` are no longer needed here (kept
+ * for call-site compatibility; travel needed a Horse skill until 2026-12-07).
  */
 export async function handleTransitSignpost(
   currentPlayer,
@@ -170,13 +156,6 @@ export async function handleTransitSignpost(
     const currentGridId = currentPlayer.location?.g;
     const playerId = String(currentPlayer._id || currentPlayer.playerId);
 
-    const showNoHorse = () => {
-      const playersInGrid = playersInGridManager.getPlayersInGrid(currentGridId);
-      const position = playersInGrid?.[playerId]?.position;
-      if (position) FloatingTextManager.addFloatingText(91, position.x, position.y, TILE_SIZE);
-      bail(15); // "You need a Horse to travel here."
-    };
-
     const moveArgs = [
       setCurrentPlayer,
       setGridId,
@@ -198,9 +177,6 @@ export async function handleTransitSignpost(
         currentPlayer.backpack?.some((item) => item.type === "Home Deed" && item.quantity > 0) ||
         currentPlayer.inventory?.some((item) => item.type === "Home Deed" && item.quantity > 0);
       if (!hasHomeDeed) return bail(109);
-
-      const playerSkills = await resolveSkills(currentPlayer);
-      if (!playerSkills.some((item) => item.type === "Horse" && item.quantity > 0)) return showNoHorse();
 
       // Home Deed bought but the homestead may not exist yet (race with create-homestead)
       if (!currentPlayer.gridId) return bail(113);
@@ -273,9 +249,6 @@ export async function handleTransitSignpost(
     const travel = canTravel(currentGridCoord, direction);
     if (!travel.ok) return bail(travel.reason);
     const targetGridCoord = travel.gridCoord;
-
-    const playerSkills = skills?.length ? skills : await resolveSkills(currentPlayer);
-    if (!playerSkills.some((item) => item.type === "Horse" && item.quantity > 0)) return showNoHorse();
 
     // The server keeps its own checks (403 not-your-homestead, 404);
     // changePlayerLocation shows the status for those.

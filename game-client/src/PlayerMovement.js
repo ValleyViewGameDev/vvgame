@@ -172,7 +172,6 @@ function seamlessNeighbour(currentPlayer, targetX, targetY) {
   if (!isSeamlessWorldOn()) return null;
   const gridCoord = currentPlayer?.location?.gridCoord ?? GlobalGridStateTilesAndResources.getGridMeta()?.gridCoord;
   if (gridCoord == null) return null;
-  if (!currentPlayer.skills?.some((item) => item.type === 'Horse' && item.quantity > 0)) return null; // edge travel needs a Horse: the transit handler says so
   const travel = canTravel(gridCoord, targetX < 0 ? 'W' : targetX > 63 ? 'E' : targetY < 0 ? 'N' : 'S');
   if (!travel.ok || travel.snapshot) return null;
   const next = WorldRing.entryFor(travel.gridCoord);
@@ -249,8 +248,8 @@ function planLocal(goal, opts) {
 /**
  * A route across the live grid and the grids drawn around it (World/worldRoute.js), to a tile in this
  * grid's numbers (past 0..63 for a tile in another grid). The steps, [] when there is no way, or NULL
- * when there is nothing to plan over: the seamless world is off, there is no ring, the player has no
- * Horse (a crossing needs one), or the grid the tile is in is not one of the ring's.
+ * when there is nothing to plan over: the seamless world is off, there is no ring, or the grid the
+ * tile is in is not one of the ring's.
  * A ring grid counts once its ground is known. The grid just walked out of has that at once but its
  * bundle a moment later: the walk waits at the border for it (loopTick) rather than not being planned.
  */
@@ -258,7 +257,6 @@ function planWorld(goal) {
   const ctx = movementContext;
   const from = currentPosition();
   if (!ctx || !from || !isSeamlessWorldOn() || !WorldRing.hasRing()) return null;
-  if (!ctx.currentPlayer.skills?.some((item) => item.type === 'Horse' && item.quantity > 0)) return null;
   const grids = WorldRing.getEntries()
     .filter((e) => e.ready && (e.dc || e.dr) && Math.abs(e.dc) <= 1 && Math.abs(e.dr) <= 1 && !e.refused && (e.bundle || !e.failedAt))
     .map((e) => ({ dc: e.dc, dr: e.dr, tiles: e.tiles, resources: e.resources, npcs: ringNpcs(e.npcs, ctx.masterResources) }));
@@ -686,8 +684,6 @@ const EDGE_PREFETCH_TILES = 2;
 function maybePrefetchAcrossEdge(currentPlayer, playerId, position) {
   const gridCoord = currentPlayer.location?.gridCoord ?? GlobalGridStateTilesAndResources.getGridMeta()?.gridCoord;
   if (gridCoord == null) return; // dungeons / FTUE cave: no neighbours
-  // Edge travel needs a Horse; do not create grid copies for players who cannot cross yet
-  if (!currentPlayer.skills?.some((item) => item.type === 'Horse' && item.quantity > 0)) return;
 
   const directions = [];
   if (position.x <= EDGE_PREFETCH_TILES) directions.push('W');

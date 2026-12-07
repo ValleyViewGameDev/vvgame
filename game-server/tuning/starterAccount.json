@@ -11,7 +11,7 @@
       "baseSpeed": 5,
       "inventory": [{ "type": "Money", "quantity": 4500 },{ "type": "Cloth", "quantity": 1 },{ "type": "Gem", "quantity": 5 },{ "type": "Wood", "quantity": 5 },{ "type": "Wheat", "quantity": 12 },{ "type": "Carrot", "quantity": 12 },{ "type": "Corn", "quantity": 12 }],
       "backpack": [],
-      "skills": [{ "type": "Horse", "quantity": 1 }],
+      "skills": [],
       "powers": [{ "type": "Knife", "quantity": 1 }],
       "warehouseCapacity": 300,
       "warehouseLevel": 0,

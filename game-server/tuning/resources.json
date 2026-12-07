@@ -11882,18 +11882,6 @@
     "gemcost": 40
   },
   {
-    "type": "Horse",
-    "symbol": "🐴",
-    "layoutkey": "sk49",
-    "category": "skill",
-    "source": "General Store",
-    "qtycollected": 1,
-    "level": 1,
-    "ingredient1": "Money",
-    "ingredient1qty": 3000,
-    "gemcost": 30
-  },
-  {
     "type": "Axe",
     "symbol": "🪓",
     "layoutkey": "sk05",
@@ -12065,7 +12053,6 @@
     "category": "skill",
     "output": "range",
     "source": "Adventure Camp",
-    "requires": "Horse",
     "qtycollected": 1,
     "level": 9,
     "ingredient1": "Money",

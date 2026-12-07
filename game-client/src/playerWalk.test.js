@@ -82,7 +82,7 @@ function install() {
   GlobalGridStateTilesAndResources.setTiles(live.tiles);
   GlobalGridStateTilesAndResources.setResources(live.resources);
   setMovementContext({
-    currentPlayer: { _id: 'p1', skills: [{ type: 'Horse', quantity: 1 }], location: { g: `g${coord}`, gridCoord: coord } },
+    currentPlayer: { _id: 'p1', skills: [], location: { g: `g${coord}`, gridCoord: coord } },
     TILE_SIZE: 45, masterResources: master, updateStatus: () => {},
   });
 }

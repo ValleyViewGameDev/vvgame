@@ -2023,7 +2023,7 @@ const PixiRenderer = ({
     // Off the grid. In the seamless world that is a tile of a grid drawn beside this one: walkTo
     // plans one route to it across the borders (World/worldRoute.js). Otherwise (the green beyond an
     // edge) it clamps the target, walks to the nearest edge tile and takes the crossing step at the
-    // end, so the existing transit rules (Horse, closed settlements, "can't go that way") apply.
+    // end, so the existing transit rules (closed settlements, "can't go that way") apply.
     if (row < 0 || row >= TILES_PER_GRID || col < 0 || col >= TILES_PER_GRID) {
       if (!cursorMode) walk();
       return;

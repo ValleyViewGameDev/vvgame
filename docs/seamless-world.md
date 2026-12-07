@@ -102,7 +102,7 @@ Now the live grid and the ring grids are one board for the search (`World/worldR
   there is a way. A walk up to something (an NPC, an enemy, a building) still stays in its grid.
 - A ring grid's NPCs block where they stood when its bundle was fetched; once in the grid they are
   alive, and a blocked step re-plans once, as it always did.
-- With no ring (the switch off, a homestead, no Horse) or a tap into a cell that is not in the ring (the
+- With no ring (the switch off, a homestead) or a tap into a cell that is not in the ring (the
   green of a homestead), the older walk to the edge is used, unchanged.
 - Also fixed on the way: the arrival tile of a seamless crossing was checked against the LIVE grid's
   NPCs in the next grid's numbers, so a cow standing at the mirror tile closed the border.
