@@ -1,0 +1,25 @@
+{
+  "wide": true,
+  "smooth": true,
+  "output": "soe_v10-town_16x9_b.mp4",
+  "music": { "file": "game-client/public/sound/music/town1.mp3", "start": 0, "volume": 1.7 },
+  "brand": { "url": "secretsofelsinore.com", "fromSegment": 0, "corner": "right" },
+  "segments": [
+    { "source": "v10-town/falstaff", "from": 0.3, "to": 4.4 },
+    { "source": "v10-town/falstaff", "from": 5.9, "to": 8.3 },
+    { "source": "v10-town/falstaff", "from": 9.2, "to": 12.2, "speed": 1.5 },
+    { "source": "v10-town/quickly", "from": 0.2, "to": 3.2 },
+    { "source": "v10-town/quickly", "from": 4.7, "to": 7.7, "speed": 1.5 },
+    { "source": "v10-town/apothecary", "from": 0.3, "to": 3.9 },
+    { "source": "v10-town/apothecary", "from": 5.0, "to": 7.3 },
+    { "source": "v10-town/portia", "from": 0.2, "to": 2.9 },
+    { "source": "v10-town/portia", "from": 4.3, "to": 7.0, "speed": 1.5 },
+    { "source": "v10-town/bank", "from": 0.2, "to": 3.3 },
+    { "source": "v10-town/bank", "from": 4.4, "to": 7.0 },
+    { "source": "v10-town/juliet", "from": 0.0, "to": 7.6, "speed": 2 },
+    { "source": "v10-town/juliet", "from": 8.4, "to": 9.6 },
+    { "source": "v10-town/juliet", "from": 13.2, "to": 18.0, "speed": 1.5 },
+    { "source": "v10-town/juliet", "from": 20.9, "to": 23.6 }
+  ],
+  "endCard": { "seconds": 1.6, "line": "Play free in your browser", "url": "secretsofelsinore.com" }
+}

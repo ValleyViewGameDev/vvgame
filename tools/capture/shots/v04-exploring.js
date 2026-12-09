@@ -11,14 +11,14 @@
 // Fights and conversations keep the player on the SAME ROW as the other character (owner rule).
 import { sleep, zoomToScale, whereAmI, hidePanels, closePanel, park, health, healUp, npcs, myTile, walkTarget, tapReach, arrive, clickTile, teleport } from './lib.js';
 
-const CLOSE = 1, FARISH = 25 / 45, FAR = 14 / 45;
+export const CLOSE = 1, FARISH = 25 / 45, FAR = 14 / 45;
 const zoom = (page) => page.evaluate(() => window.__pixiCamera.getZoom());
 // The LIVE health (the server's copy trails by seconds, which is how a fight was lost): true when
 // the player is below `fraction` of full and the take must leave at once.
 const hurt = async (page, fraction = 0.6) => { const pc = await page.evaluate(() => window.__pcDebug?.()); return !!pc && pc.hp < pc.maxhp * fraction; };
 
 // Teleport with the Debug panel open but invisible, closing it the moment the grid changes.
-async function go(page, place, onArrive = () => {}) {
+export async function go(page, place, onArrive = () => {}) {
   const before = (await whereAmI(page)).gridCoord;
   await sleep(700);
   await hidePanels(page, true);
@@ -39,7 +39,7 @@ async function go(page, place, onArrive = () => {}) {
 }
 
 // One leg on foot (or afloat): tap the farthest open tile that stays in the picture.
-async function leg(page, opts = {}) {
+export async function leg(page, opts = {}) {
   const reach = await tapReach(page);
   const t = await walkTarget(page, { ...reach, ...opts });
   if (!t) { console.log('  no tile to walk to'); return null; }
@@ -51,7 +51,7 @@ async function leg(page, opts = {}) {
 // ONE heading for the whole walk (owner 2026-11-15: he is always going somewhere, never back the
 // way he came): the stop's `toward`, else the way the first leg went; every later leg must lie
 // ahead of it, and when nothing does the walk is over.
-async function stroll(page, { mark }, s) {
+export async function stroll(page, { mark }, s) {
   mark('go');
   const t0 = Date.now(); const legs = [];
   let heading = s.toward || null;
@@ -168,7 +168,7 @@ async function boatRide(page, { mark }) {
 // Golgotha: fight the ghosts. The player always stands on the ghost's own row, beside it, before
 // a blow (owner rule: same row as the other character). Ends after `kills` or `ms`, or early when
 // health runs low.
-async function fight(page, { mark }, { type = 'Ghost', kills = 2, ms = 14000 } = {}) {
+export async function fight(page, { mark }, { type = 'Ghost', kills = 2, ms = 14000 } = {}) {
   const count = async () => (await npcs(page, `n.type === '${type}'`)).length;
   const start = await count(); const until = Date.now() + ms;
   let zoomed = false, swings = 0, lastTap = 0;

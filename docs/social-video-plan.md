@@ -621,3 +621,55 @@ Owner: a desktop-friendly Exploring video to sit beside the portrait ones.
 - An edit with `"wide": true` cuts from `raw-wide/` at 1920 x 1080; the logo and address become a corner mark, bottom left.
 - A wide frame is 21 columns across up close and 38 at the middle zoom; the widest zoom is wider than a grid, so it is not used. Walks head for the middle of the grid and stay 12 tiles from its sides (`stroll`), and the desert run holds the middle zoom only between columns 20 and 30.
 - Edit: `edits/v04-exploring-wide.json` -> `soe_v04-exploring_16x9_a.mp4` (same stops and order as the portrait cut, Titania's with the zoom in to the two of them).
+
+### V9 Towns, landscape (2026-12-07)
+
+A second YouTube cut, exploration and combat across the walled towns: `tools/capture/shots/v09-towns.js`
+(`CAPTURE_WIDE=1 node capture.js shot v09-towns@<stop>`), edit `edits/v09-towns-wide.json`, final
+`soe_v09-towns_16x9_a.mp4` (29 s, music valley1_2). Stops: Windsor (coyotes), Harfleur (out the east
+gate onto the causeway), Angelo's Keep (a bear in the pumpkin patch), Navarre (down the lane and along
+the road), Valdoria (the long bridge and a zombie on it), Sunflower Lake's sand town (a bear), Messina
+(bears, the finale). Walks are named tiles (`pre` off camera, `via` on camera, one way); a fight goes
+in close at its first blow. The seamless world now draws the neighbouring grids, so a wide frame at a
+grid's edge is no longer void, except in the first second after arriving. Sycorax Fen's road walk
+failed (the tap did not route) and is not in the cut.
+
+Version `_b` (owner 2026-12-07: too much Bear fighting): the finale is The Blasted Heath (1015211, `v09-towns@heath`),
+Ogres fought with the flaming sword (Demonbane, `heldFx: fire`; the take equips it and puts the old weapon back).
+No kill in the take: an Ogre has 520 hp and armour 30, and the take leaves at 60% health.
+
+Version `_c` (owner 2026-12-07: keep the early Bears, replace the late ones): the Sunflower Lake Bear fight is replaced by
+spiders in Sunflower Lake's desert (1012525, `v09-towns@desert`, three kills). Bears remain only at Angelo's Keep.
+
+### V10 Town life, landscape (2026-12-07)
+
+Owner's brief: Oberon in the Town only, going from character to character: trading in their panels,
+talking, wooing, and an exchange at the Counting House, with the usual motion and zoom changes.
+`tools/capture/shots/v10-town.js` (`CAPTURE_WIDE=1 node capture.js shot v10-town@<stop>`, the stops in
+order: `falstaff`, `quickly`, `apothecary`, `portia`, `bank`, `leave`; each starts where the last ended),
+edit `edits/v10-town-wide.json`, final `soe_v10-town_16x9_a.mp4` (38 s, music town1).
+`shots/town-scout.js` goes to the home Town and prints who is where.
+
+- Falstaff (Port for Feverfew, then Joke), Mistress Quickly (Hug), the Apothecary (Potion A, then
+  Talk), Portia (Kiss: she is Oberon's wife), the Counting House (33 Carrots for gold), then down the
+  main road to the south gate while the camera pulls back over the Town.
+- A long walk zooms out as it begins and back in four tiles from the character; the conversation is
+  on one row (`standBeside`); the panel stays open, as it does in the game.
+- Flatter on Mistress Quickly is refused by the game (she loves Falstaff): nothing plays. Wooing is
+  the owner's brief for this video; never Propose, End Marriage, Tease, Taunt or Insult.
+- Panels open on the left in the desktop layout, so this edit puts the logo mark bottom right
+  (`brand.corner: "right"`, new in `edit.js`).
+
+Version `_b` (owner 2026-12-07: drop the Apothecary's talk, go up to Juliet to cover more ground, and
+the video stuttered, most at the start): 39 s.
+
+- After the Counting House Oberon leaves by the east door, runs up the long green under the castle
+  wall and through the castle yard to Juliet's garden (`v10-town@juliet`: the camera goes out to the
+  widest view for the trek and comes back in two steps), talks with her, and walks on across the
+  garden as the camera pulls back. The `leave` take is no longer used. The Portrait trade with Juliet
+  did not go through in the take and is cut.
+- The stutter had two causes. (1) The game stalls for 0.2 to 0.9 s the first time a panel opens or a
+  trade is made in a session, and each take is a new session: `"smooth": true` on an edit makes
+  `edit.js` cut every frame held for more than 100 ms out of its segments. (2) A speed such as 1.1 or
+  1.2 drops frames unevenly when a 60 fps take becomes a 30 fps video, which judders a moving camera:
+  segments now run at 1, 1.5 or 2 only (`fps: 60` is there for an edit that wants every frame).

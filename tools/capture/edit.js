@@ -26,7 +26,9 @@ const edit = JSON.parse(fs.readFileSync(path.join(HERE, 'edits', `${name}.json`)
 // `wide: true` = a landscape video for YouTube, 1920 x 1080, cut from the takes in video/raw-wide/
 // (CAPTURE_WIDE=1 node capture.js ...); otherwise the 1080 x 1920 phone frame.
 const WIDE = !!edit.wide;
-const W = WIDE ? 1920 : 1080, H = WIDE ? 1080 : 1920, FPS = 30;
+// `fps` (default 30): 60 keeps every frame of a 60 fps take. A segment's speed should divide the
+// take's frames evenly (at 30: 1, 1.5, 2; at 60: 1, 2), or a moving camera judders.
+const W = WIDE ? 1920 : 1080, H = WIDE ? 1080 : 1920, FPS = edit.fps || 30;
 const RAW = WIDE ? 'video/raw-wide' : 'video/raw';
 // Text stays inside the box every platform leaves clear (plan §3): 250 top, 450 bottom. A
 // landscape frame has no such strips: text sits just above the bottom edge.
@@ -50,10 +52,11 @@ const captionHtml = (c) => `<!doctype html><html><head>${FONTS}<style>
 
 // `brand` ({ url }): the logo on its cream panel with the address under it, in the caption's place
 // for the whole video (owner 2026-11-15: no captions on the gameplay videos, the name instead).
-// In a landscape frame the band is a corner mark, bottom left, out of the middle of the picture.
+// In a landscape frame the band is a corner mark, bottom left, out of the middle of the picture
+// (`corner: 'right'` = bottom right, for a video whose panels open on the left).
 const brandHtml = (b, logo) => (WIDE ? `<!doctype html><html><head>${FONTS}<style>
   html,body{margin:0;width:${W}px;height:${H}px;background:transparent}
-  .b{position:absolute;left:56px;bottom:52px;display:flex;flex-direction:column;align-items:center;gap:16px}
+  .b{position:absolute;${b.corner === 'right' ? 'right' : 'left'}:56px;bottom:52px;display:flex;flex-direction:column;align-items:center;gap:16px}
   img{width:${b.width || 400}px;padding:18px 26px;border-radius:22px;background:#fffbb3;box-shadow:0 6px 16px rgba(0,0,0,.45)}
   .u{font:700 40px/1 'Lora',serif;color:#fff;letter-spacing:.01em;-webkit-text-stroke:7px #1d2b06;paint-order:stroke fill;text-shadow:0 4px 10px rgba(0,0,0,.55)}
 </style></head><body><div class="b"><img src="${logo}">${b.url ? `<div class="u">${esc(b.url)}</div>` : ''}</div></body></html>` : `<!doctype html><html><head>${FONTS}<style>
@@ -92,12 +95,24 @@ const take = (src) => (takes[src] ||= { rec: takePath(src, 'rec'), marks: JSON.p
 // teleport say, records less time than passed, so its marks sit late: read the frames and give seconds.)
 const at = (label, src = edit.source) => { if (typeof label === 'number') { take(src); return label; } const m = take(src).marks.find((x) => x.label === label); if (!m) throw new Error(`no mark "${label}" in ${src}`); return m.t; };
 
+// The stalls in a take: [t0, t1] pairs where one frame was held for more than 100 ms.
+const stalls = (src) => (take(src).stalls ||= (() => {
+  const t = execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'v', '-show_entries', 'frame=pts_time', '-of', 'csv=p=0', take(src).rec], { maxBuffer: 1 << 26 }).toString().split('\n').map((x) => parseFloat(x)).filter((x) => !Number.isNaN(x));
+  const out = []; for (let i = 0; i + 1 < t.length; i++) if (t[i + 1] - t[i] > 0.1) out.push([t[i], t[i + 1]]);
+  return out;
+})());
+
 // Segments: pieces of the take, in output order, each optionally sped up. An edit without
 // `segments` is one segment from `from` to `to`.
 const segs = (edit.segments || [{ from: edit.from, to: edit.to }]).map((g) => {
   const src = g.source || edit.source;
   const a = at(g.from, src) + (g.fromOffset || 0), b = at(g.to, src) + (g.toOffset || 0), speed = g.speed || 1;
-  return { ...g, src, input: take(src).input, a, b, speed, len: (b - a) / speed };
+  // `smooth: true` on the edit: the moments the game stalled during the take (a panel's first
+  // opening, a first trade: one frame held for a tenth of a second or more) are cut out, so the
+  // segment is made of the pieces between them. Nothing but the held frame is lost.
+  const pieces = [];
+  if (edit.smooth) { let from = a; for (const [t0, t1] of stalls(src)) { if (t1 <= a || t0 >= b) continue; if (t0 + 0.017 > from) pieces.push([from, Math.min(b, t0 + 0.017)]); from = Math.max(from, t1); } if (from < b) pieces.push([from, b]); } else pieces.push([a, b]);
+  return { ...g, src, input: take(src).input, a, b, speed, pieces, len: pieces.reduce((n, [x, y]) => n + (y - x), 0) / speed };
 });
 let cursor = 0;
 segs.forEach((g) => { g.start = cursor; cursor += g.len; });
@@ -130,7 +145,14 @@ caps.forEach((c) => args.push('-loop', '1', '-t', body.toFixed(3), '-i', c.file)
 if (card) args.push('-loop', '1', '-t', String(card.seconds), '-i', card.file);
 const f = [];
 Object.values(takes).forEach((t) => { const mine = segs.map((g, i) => (g.input === t.input ? `[s${i}]` : '')).filter(Boolean); f.push(`[${t.input}:v]split=${mine.length}${mine.join('')}`); });
-segs.forEach((g, i) => f.push(`[s${i}]trim=start=${g.a.toFixed(3)}:end=${g.b.toFixed(3)},setpts=(PTS-STARTPTS)/${g.speed},fps=${FPS},scale=${Math.round(W * (g.scale || 1) / 2) * 2}:${Math.round(H * (g.scale || 1) / 2) * 2}:flags=lanczos,crop=${W}:${H}:(iw-${W})/2:${g.anchor === 'top' ? '0' : `(ih-${H})/2`},format=yuv420p,setsar=1[g${i}]`)); // `scale` > 1 crops in on the middle (a square board in a tall frame), or with `anchor: 'top'` keeps the top and drops the bottom
+segs.forEach((g, i) => {
+  const look = `setpts=PTS/${g.speed},fps=${FPS},scale=${Math.round(W * (g.scale || 1) / 2) * 2}:${Math.round(H * (g.scale || 1) / 2) * 2}:flags=lanczos,crop=${W}:${H}:(iw-${W})/2:${g.anchor === 'top' ? '0' : `(ih-${H})/2`},format=yuv420p,setsar=1[g${i}]`; // `scale` > 1 crops in on the middle (a square board in a tall frame), or with `anchor: 'top'` keeps the top and drops the bottom
+  const cut = ([x, y]) => `trim=start=${x.toFixed(3)}:end=${y.toFixed(3)},setpts=PTS-STARTPTS`;
+  if (g.pieces.length === 1) { f.push(`[s${i}]${cut(g.pieces[0])},${look}`); return; }
+  f.push(`[s${i}]split=${g.pieces.length}${g.pieces.map((_, k) => `[s${i}p${k}]`).join('')}`);
+  g.pieces.forEach((p, k) => f.push(`[s${i}p${k}]${cut(p)}[s${i}q${k}]`));
+  f.push(`${g.pieces.map((_, k) => `[s${i}q${k}]`).join('')}concat=n=${g.pieces.length}:v=1:a=0,${look}`);
+});
 f.push(`${segs.map((_, i) => `[g${i}]`).join('')}concat=n=${segs.length}:v=1:a=0[v0]`);
 let last = 'v0';
 caps.forEach((c, i) => {
@@ -158,4 +180,4 @@ args.push('-c:v', 'libx264', '-preset', 'slow', '-crf', '18', '-pix_fmt', 'yuv42
 execFileSync('ffmpeg', args, { stdio: 'inherit' });
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`wrote ${path.relative(REPO, outFile)} (${(fs.statSync(outFile).size / 1e6).toFixed(1)} MB, ${total.toFixed(1)} s)`);
-segs.forEach((g, i) => console.log(`  segment ${i}: ${g.from} -> ${g.to}  x${g.speed}  ${g.start.toFixed(1)}s to ${(g.start + g.len).toFixed(1)}s`));
+segs.forEach((g, i) => console.log(`  segment ${i}: ${g.from} -> ${g.to}  x${g.speed}  ${g.start.toFixed(1)}s to ${(g.start + g.len).toFixed(1)}s${g.pieces.length > 1 ? `  (${g.pieces.length - 1} stall${g.pieces.length > 2 ? 's' : ''} cut)` : ''}`));
